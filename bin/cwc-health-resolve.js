@@ -22,8 +22,12 @@ if (!id) {
 }
 
 const f = markFindingResolved(id, summary);
-if (!f) {
+if (f === false) {
   console.error(`Hallazgo ${id} no encontrado en review.json (¿se re-analizó la salud?). No se marcó nada.`);
+  process.exit(1);
+}
+if (f === null) {
+  console.error(`Hallazgo ${id} encontrado, pero no se pudo persistir review.json. No se marcó como resuelto.`);
   process.exit(1);
 }
 

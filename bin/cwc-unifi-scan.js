@@ -6,7 +6,19 @@ const dryRun = process.argv.slice(2).some((arg) => arg === '--dry-run' || arg ==
 try {
   const res = await scanToPad({ dryRun });
   if (!res.ok) {
-    console.error(`Escaneo UniFi falló: ${res.error || 'error desconocido'}`);
+    console.error(`Escaneo UniFi falló: ${res.error || 'resultado parcial'}`);
+    console.error(`Total escaneado: ${res.total ?? 0}`);
+    console.error(`Creados: ${res.created ?? 0}`);
+    console.error(`Actualizados: ${res.updated ?? 0}`);
+    console.error(`Retirados: ${res.retired ?? 0}`);
+    console.error(`Enlaces: ${res.linked ?? 0}`);
+    console.error(`Errores: ${res.errors ?? 0}`);
+    if (res.failedCategories?.length) {
+      console.error(`Categorías fallidas: ${res.failedCategories.join(', ')}`);
+    }
+    for (const detail of res.errorDetails || []) {
+      console.error(`- ${detail}`);
+    }
     process.exit(1);
   }
 
@@ -16,6 +28,7 @@ try {
   console.log(`Creados: ${res.created}`);
   console.log(`Actualizados: ${res.updated}`);
   console.log(`Retirados: ${res.retired}`);
+  console.log(`Enlaces: ${res.linked || 0}`);
   console.log(`Errores: ${res.errors || 0}`);
   process.exit(0);
 } catch (err) {

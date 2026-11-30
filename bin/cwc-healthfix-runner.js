@@ -28,7 +28,7 @@ import {
   ROOT, readReview, writeReview, recordSolved, markFindingDismissed, findingId, addProposal,
   writeFixLock, clearFixLock, readFixLock, isFixing, isRunning, fixPrompt,
   FIX_TIMEOUT_MS, HEARTBEAT_MS, fixToolAllowed, fixToolAllowedTandem,
-  fixQueryOptions,
+  fixQueryOptions, parseFixVerdict,
 } from '../src/modules/health/shared.js';
 import { createCodexToolServer } from '../src/modules/chat/codex-tool.js';
 
@@ -121,12 +121,9 @@ async function main() {
     out += `\nFIXFAIL ${String(err?.message || err).slice(0, 140)}`;
   }
 
-  const okMatch = out.match(/FIXOK\s*(.*)/);
-  const failMatch = out.match(/FIXFAIL\s*(.*)/);
-  // Mismo orden de parseo que el orquestador: FIXOK → FIXNONE/falso positivo → FIXFAIL.
-  const dismissed = !okMatch && (/FIXNONE/.test(out) || /falso positivo/i.test(out));
-  if (okMatch) {
-    const summary = (okMatch[1] || '').trim().slice(0, 400);
+  const verdict = parseFixVerdict(out);
+  if (verdict.status === 'FIXOK') {
+    const summary = verdict.detail.slice(0, 400);
     patchFinding({ fixStatus: 'resolved', fixSummary: summary, resolvedAt: Date.now(), fixError: null });
     recordSolved(f, summary);
     log(`auto-fix OK: ${f.area} — ${summary}`);
@@ -138,20 +135,20 @@ async function main() {
       addProposal({ text: inv[1].trim(), match, fromFinding: f });
       log(`  invariante propuesto: ${inv[1].trim().slice(0, 80)} | ${match}`);
     }
-  } else if (dismissed) {
+  } else if (verdict.status === 'FIXNONE') {
     // No era un bug: falso positivo. NO es un fallo — se marca 'dismissed' en
     // review.json + registro durable (health-dismissed.json) vía el helper
     // COMPARTIDO con el orquestador, para que la próxima auditoría no lo
     // re-encuentre (dismissedFor lo inyecta en el prompt del auditor).
-    const reason = (out.match(/FIXNONE\s*(.*)/)?.[1] || out.match(/falso positivo[^\n]*/i)?.[0] || 'no era un bug').trim().slice(0, 200);
+    const reason = (verdict.detail || 'no era un bug').slice(0, 200);
     markFindingDismissed(targetId, reason, f);
     log(`auto-fix DISMISS (falso positivo): ${f.area} — ${reason}`);
   } else {
-    const reason = (failMatch?.[1] || 'sin confirmación del modelo').trim().slice(0, 200);
+    const reason = (verdict.detail || 'sin confirmación del modelo').slice(0, 200);
     patchFinding({ fixStatus: 'failed', fixError: reason });
     log(`auto-fix FAIL: ${f.area} — ${reason}`);
   }
-  finish(okMatch || dismissed ? 0 : 1);
+  finish(verdict.status === 'FIXOK' || verdict.status === 'FIXNONE' ? 0 : 1);
 }
 
 main().catch((err) => {

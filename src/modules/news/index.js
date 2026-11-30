@@ -224,7 +224,10 @@ export default {
           return res.status(409).json({ error: 'Ya hay una generación de Novedades en curso.' });
         }
         const { commits, files } = await generationInput();
-        if (!commits.length && !files.length) {
+        if (!commits.length) {
+          if (files.length) {
+            return res.status(400).json({ error: 'No se puede generar Novedades sin un commit válido para el cursor.' });
+          }
           return res.status(409).json({ error: 'No hay cambios nuevos para convertir en novedades.' });
         }
         // Sin await entre esta segunda verificación y la reserva persistente:
@@ -242,19 +245,23 @@ export default {
           error: null,
         });
         spawnNewsRunner(id, { requester });
-        res.json({ id });
+        return res.json({ id });
       } catch (error) {
-        res.status(error?.conflict ? 409 : 500).json({ error: `No se pudo iniciar la generación: ${error?.message || error}` });
+        return sendError(res, error, 'No se pudo iniciar la generación de Novedades.');
       }
     });
 
     router.get('/news/job/:id', (req, res) => {
-      if (!requireAdmin(req, res)) return;
-      const id = validId(req, res);
-      if (!id) return;
-      const job = readNewsJob(id);
-      if (!job) return res.status(404).json({ error: 'Ese job no existe (¿se podó?).' });
-      res.json(newsJobResult(job));
+      try {
+        if (!requireAdmin(req, res)) return;
+        const id = validId(req, res);
+        if (!id) return;
+        const job = readNewsJob(id);
+        if (!job) return res.status(404).json({ error: 'Ese job no existe (¿se podó?).' });
+        return res.json(newsJobResult(job));
+      } catch (error) {
+        return sendError(res, error, 'No se pudo cargar el estado de la generación.');
+      }
     });
   },
 };

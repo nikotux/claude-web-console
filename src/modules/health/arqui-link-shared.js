@@ -84,8 +84,12 @@ export async function linkItemToArqui(itemRef, findingLike, arquiIndex) {
   }
   if (!arquiRef) return { linked: false, reason: 'no-arqui-node' };
   try {
-    const lk = await padLocal.listLinks(itemRef);
-    const links = (lk && lk.ok && Array.isArray(lk.data)) ? lk.data : [];
+    const lk = await padLocal.listLinks(itemRef, { workspace: 'console' });
+    if (!lk?.ok) {
+      console.error('[arqui-link] listLinks fallo:', lk?.error || lk);
+      return { linked: false, reason: lk?.error || 'listLinks-fallo', uid: uidUsado, arquiRef };
+    }
+    const links = Array.isArray(lk.data) ? lk.data : [];
     const targetId = await padLocal.resolveId(arquiRef, { workspace: 'console' });
     if (links.some((link) => link.link_type === 'implements' && (link.target_ref === arquiRef || (targetId && link.target_id === targetId)))) {
       return { linked: true, uid: uidUsado, arquiRef, already: true };

@@ -17,8 +17,25 @@ export function writeFileAtomic(file, data, { mode = 0o600 } = {}) {
   // mismo archivo (dos writers → cada uno su tmp → el último rename gana, sin
   // corromper; nunca un tmp compartido a medias).
   const tmp = `${file}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, data, { mode });
-  fs.renameSync(tmp, file);
+  let fd;
+  try {
+    fd = fs.openSync(tmp, 'w', mode);
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+    let offset = 0;
+    while (offset < buffer.length) {
+      offset += fs.writeSync(fd, buffer, offset, buffer.length - offset);
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ya cerrado o no recuperable */ }
+    }
+    try { fs.unlinkSync(tmp); } catch { /* el tmp puede no existir */ }
+    throw err;
+  }
 }
 
 // Igual, serializando a JSON. `space` opcional para JSON legible (default compacto).

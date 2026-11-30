@@ -48,42 +48,61 @@ export const PROJECTS = ['consola', 'tolkien', 'otros', 'aprendizaje'];
 export const DAY_MS = 86400000;
 
 const ownerWriteTimes = new Map();
+const ownerFailureTimes = new Map();
+const ownerCorruptBackups = new Map();
+const ownerReadWarnings = new Map();
 
-function lastWriteFor(owner) {
-  const at = ownerWriteTimes.get(owner) || 0;
-  if (ownerWriteTimes.has(owner)) {
-    ownerWriteTimes.delete(owner);
-    ownerWriteTimes.set(owner, at);
-  }
-  return at;
+function ownerStateFor(map, owner) {
+  if (!map.has(owner)) return undefined;
+  const value = map.get(owner);
+  map.delete(owner);
+  map.set(owner, value);
+  return value;
 }
 
-function setLastWrite(owner, at) {
-  ownerWriteTimes.delete(owner);
-  ownerWriteTimes.set(owner, at);
-  if (ownerWriteTimes.size > OWNER_STATE_MAX) ownerWriteTimes.delete(ownerWriteTimes.keys().next().value);
+function setOwnerState(map, owner, value) {
+  map.delete(owner);
+  map.set(owner, value);
+  if (map.size > OWNER_STATE_MAX) map.delete(map.keys().next().value);
 }
 
 function emptyStore() { return { days: {}, months: {}, updatedAt: null }; }
 
 async function loadHistory(owner) {
+  const file = historyFile(owner);
+  let raw;
   try {
-    const obj = JSON.parse(await fs.readFile(historyFile(owner), 'utf8'));
-    if (obj && typeof obj === 'object') {
-      return { days: obj.days || {}, months: obj.months || {}, updatedAt: obj.updatedAt || null };
+    raw = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return emptyStore();
+    throw err;
+  }
+
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new SyntaxError('Histórico JSON inválido');
+    return { days: obj.days || {}, months: obj.months || {}, updatedAt: obj.updatedAt || null };
+  } catch (err) {
+    // Preservar el archivo corrupto para diagnóstico y abortar esta corrida:
+    // nunca convertir un fallo de parseo en un histórico vacío reescribible.
+    const stat = await fs.stat(file);
+    const corruptState = `${stat.mtimeMs}:${stat.size}`;
+    if (ownerStateFor(ownerCorruptBackups, owner) !== corruptState) {
+      // Registrar antes del await evita backups duplicados si dos lecturas del
+      // mismo owner detectan el mismo estado corrupto de forma concurrente.
+      setOwnerState(ownerCorruptBackups, owner, corruptState);
+      await fs.copyFile(file, `${file}.corrupt-${Date.now()}.bak`);
     }
-  } catch { /* no existe / corrupto → vacío */ }
-  return emptyStore();
+    throw err;
+  }
 }
 
 async function writeHistory(store, owner) {
   const file = historyFile(owner);
-  try {
-    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.tmp.${process.pid}`; // tmp por-PID (fix B4 2026-07-11): dos escritores no comparten tmp → sin corrupción del histórico de 400 días
-    await fs.writeFile(tmp, JSON.stringify(store), { mode: 0o600 });
-    await fs.rename(tmp, file);
-  } catch { /* best-effort */ }
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp.${process.pid}`; // tmp por-PID (fix B4 2026-07-11): dos escritores no comparten tmp → sin corrupción del histórico de 400 días
+  await fs.writeFile(tmp, JSON.stringify(store), { mode: 0o600 });
+  await fs.rename(tmp, file);
 }
 
 // Suma el mapa {modelKey:{tokens,cost}} `src` dentro de `dst` (muta dst).
@@ -153,29 +172,38 @@ export async function mergeDaily(daily, owner = hostUser()) {
   // patrón que summaryAt/limitsAt en tokens/index.js. (El `updatedAt` sí usa la
   // hora de pared, más abajo, porque es un timestamp para mostrar.)
   const mono = Number(process.hrtime.bigint()) / 1e6;
-  if (mono - lastWriteFor(owner) < WRITE_THROTTLE_MS) return;
-  setLastWrite(owner, mono);
+  const lastWrite = ownerStateFor(ownerWriteTimes, owner);
+  const lastFailure = ownerStateFor(ownerFailureTimes, owner);
+  const lastAttempt = Math.max(lastWrite ?? -Infinity, lastFailure ?? -Infinity);
+  if (mono - lastAttempt < WRITE_THROTTLE_MS) return;
 
-  const store = await loadHistory(owner);
-  for (const [day, projects] of Object.entries(daily)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
-    store.days[day] = mergeProjectsMax(store.days[day], projects);
-  }
-
-  // Poda: días > RETAIN_DAYS se compactan una vez en su mes (por proyecto) y se borran.
-  const cutoff = localDayStr(localDateStartMs(localTodayStr()) - RETAIN_DAYS * DAY_MS);
-  for (const day of Object.keys(store.days)) {
-    if (day < cutoff) {
-      const ym = day.slice(0, 7);
-      const dp = projectsOfDay(store.days[day]);
-      const mMonth = (store.months[ym] ||= {});
-      for (const p of Object.keys(dp)) addModels((mMonth[p] ||= {}), dp[p]);
-      delete store.days[day];
+  try {
+    const store = await loadHistory(owner);
+    for (const [day, projects] of Object.entries(daily)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+      store.days[day] = mergeProjectsMax(store.days[day], projects);
     }
-  }
 
-  store.updatedAt = new Date().toISOString();
-  await writeHistory(store, owner);
+    // Poda: días > RETAIN_DAYS se compactan una vez en su mes (por proyecto) y se borran.
+    const cutoff = localDayStr(localDateStartMs(localTodayStr()) - RETAIN_DAYS * DAY_MS);
+    for (const day of Object.keys(store.days)) {
+      if (day < cutoff) {
+        const ym = day.slice(0, 7);
+        const dp = projectsOfDay(store.days[day]);
+        const mMonth = (store.months[ym] ||= {});
+        for (const p of Object.keys(dp)) addModels((mMonth[p] ||= {}), dp[p]);
+        delete store.days[day];
+      }
+    }
+
+    store.updatedAt = new Date().toISOString();
+    await writeHistory(store, owner);
+    setOwnerState(ownerWriteTimes, owner, Number(process.hrtime.bigint()) / 1e6);
+    ownerFailureTimes.delete(owner);
+  } catch (err) {
+    setOwnerState(ownerFailureTimes, owner, Number(process.hrtime.bigint()) / 1e6);
+    throw err;
+  }
 }
 
 // Une las claves de modelo presentes en el orden canónico por PRECIO.
@@ -205,7 +233,16 @@ export function buildSeries(range, entries) {
 // Serie por día filtrada por proyecto. range: 'week'=7 días · 'month'=30 días.
 // project: 'all'|'consola'|'tolkien'|'otros'|'aprendizaje'.
 export async function readSeries(range = 'week', project = 'all', owner = hostUser()) {
-  const store = await loadHistory(owner);
+  let store;
+  try {
+    store = await loadHistory(owner);
+  } catch (err) {
+    if (!ownerStateFor(ownerReadWarnings, owner)) {
+      setOwnerState(ownerReadWarnings, owner, true);
+      console.warn(`[tokens/history-store] No se pudo leer el histórico de ${owner}; se devuelve una serie vacía.`, err);
+    }
+    store = emptyStore();
+  }
   const n = range === 'month' ? 30 : 7;
   const anchor = localDateStartMs(localTodayStr());
   const entries = [];

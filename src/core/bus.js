@@ -44,7 +44,11 @@ function readPackages() {
 const ROOT = path.join(config.home, '.cwc-data', 'session-bus');
 const MSG_DIR = path.join(ROOT, 'messages');
 const MSG_LIST_TTL_MS = 1000;
+const DELIVERY_LOCK_STALE_MS = 5000;
+const DELIVERY_LOCK_WAIT_MS = 8;
+const DELIVERY_LOCK_ATTEMPTS = 25;
 let _msgCache = { at: 0, items: null };
+const _lockWait = new Int32Array(new SharedArrayBuffer(4));
 const CLAIM_DIR = path.join(ROOT, 'claims');
 const TOMB_DIR = path.join(ROOT, 'tombstones');
 const STATE_DIR = path.join(config.home, '.cwc-state'); // observador (cwc-observe.js)
@@ -68,6 +72,12 @@ function readJson(file) {
 }
 function writeJson(file, obj) {
   try { writeJsonAtomic(file, obj); return true; } catch { return false; }
+}
+function createJsonExclusive(file, obj) {
+  try {
+    fs.writeFileSync(file, JSON.stringify(obj), { flag: 'wx', mode: 0o600 });
+    return true;
+  } catch { return false; }
 }
 function listJson(dir) {
   let names = [];
@@ -95,6 +105,44 @@ function listMessagesCached() {
 
 function invalidateMessages() {
   _msgCache = { at: 0, items: null };
+}
+
+// Un lock por mensaje serializa el read-modify-write entre hooks de procesos
+// distintos. Si un proceso murió sosteniéndolo, se aparta por rename pasado el
+// umbral; la espera total queda acotada para no colgar hooks cortos.
+function acquireDeliveryLock(file) {
+  const lockFile = `${file}.delivery.lock`;
+  for (let attempt = 0; attempt < DELIVERY_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx', 0o600);
+      const stat = fs.fstatSync(fd);
+      return { fd, lockFile, dev: stat.dev, ino: stat.ino };
+    } catch (e) {
+      if (e?.code !== 'EEXIST') return null;
+    }
+    try {
+      if (Date.now() - fs.statSync(lockFile).mtimeMs > DELIVERY_LOCK_STALE_MS) {
+        const staleFile = `${lockFile}.stale.${process.pid}.${Date.now()}`;
+        fs.renameSync(lockFile, staleFile);
+        try { fs.unlinkSync(staleFile); } catch { /* best-effort */ }
+        continue;
+      }
+    } catch { /* otro proceso liberó o robó el lock */ }
+    if (attempt + 1 < DELIVERY_LOCK_ATTEMPTS) {
+      Atomics.wait(_lockWait, 0, 0, DELIVERY_LOCK_WAIT_MS);
+    }
+  }
+  return null;
+}
+
+function releaseDeliveryLock(lock) {
+  if (!lock) return;
+  // No borrar el lock de un sucesor si el nuestro fue apartado por stale.
+  try {
+    const current = fs.statSync(lock.lockFile);
+    if (current.dev === lock.dev && current.ino === lock.ino) fs.unlinkSync(lock.lockFile);
+  } catch { /* best-effort */ }
+  try { fs.closeSync(lock.fd); } catch { /* best-effort */ }
 }
 
 // Id sin depender de Math.random (vetado en algunos contextos del proyecto):
@@ -316,12 +364,17 @@ export function markDelivered(messages, handles) {
   const now = Date.now();
   for (const m of messages) {
     const file = m._file || path.join(MSG_DIR, `${m.id}.json`);
-    const current = readJson(file);
-    if (!current) continue; // gc pudo borrar el mensaje desde que se listó.
-    const deliveredTo = { ...(current.deliveredTo || {}) };
-    for (const h of handles) deliveredTo[h] = now;
-    writeJson(file, { ...current, deliveredTo });
-    invalidateMessages();
+    const lock = acquireDeliveryLock(file);
+    if (!lock) continue;
+    try {
+      const current = readJson(file);
+      if (!current) continue; // gc pudo borrar el mensaje desde que se listó.
+      const deliveredTo = { ...(current.deliveredTo || {}) };
+      for (const h of handles) deliveredTo[h] = now;
+      if (writeJson(file, { ...current, deliveredTo })) invalidateMessages();
+    } finally {
+      releaseDeliveryLock(lock);
+    }
   }
 }
 function stripMeta(o) { const { _file, ...rest } = o; return rest; }
@@ -365,6 +418,13 @@ export function claimFile({ absPath, handle, claudeSid, name, kind, tmux, note }
     ts: prev && prev.handle === handle ? (prev.ts || now) : now,
     renewedAt: now,
   };
+  if (!prev) {
+    // La creación exclusiva evita que dos hooks que vieron "sin claim" se
+    // proclamen dueños a la vez. Quien pierde conserva el claim ganador.
+    if (createJsonExclusive(file, claim)) return claim;
+    return readJson(file) || claim;
+  }
+  if (prev.handle !== handle) return prev;
   writeJson(file, claim);
   return claim;
 }

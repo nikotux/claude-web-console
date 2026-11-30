@@ -252,7 +252,7 @@ export function readInfisicalLoginJob(scope, id) {
   try {
     const file = infisicalLoginJobFileFor(scope, id);
     const job = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!LOGIN_TERMINAL.has(job.status)) return job;
+    if (job.status !== 'done') return job;
     try {
       assertOwnInfisicalAccount(scope);
       return job;

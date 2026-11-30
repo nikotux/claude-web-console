@@ -15,6 +15,7 @@ const CONSOLE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const MARKER_NAME = '.cwc-catalog.json';
 const MARKER_SOURCE = 'console-catalog';
 const DEFAULTS_OFFERED_NAME = 'skills-defaults-offered.json';
+let catalogCache = null;
 
 export const CATALOG_DIR = path.join(CONSOLE_ROOT, '.claude', 'skills');
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -92,7 +93,35 @@ function hashSkillDir(dir) {
   return hash.digest('hex').slice(0, 16);
 }
 
+function catalogFingerprint() {
+  const parts = [];
+
+  function walk(dir, relativeDir = '') {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const absolute = path.join(dir, entry.name);
+      const relative = path.join(relativeDir, entry.name).split(path.sep).join('/');
+      const stat = fs.lstatSync(absolute);
+      const type = stat.isDirectory() ? 'd' : (stat.isFile() ? 'f' : 'o');
+      parts.push(`${relative}\0${type}\0${stat.size}\0${stat.mtimeMs}`);
+      if (stat.isDirectory() && !stat.isSymbolicLink()) walk(absolute, relative);
+    }
+  }
+
+  walk(CATALOG_DIR);
+  return parts.join('\n');
+}
+
 export function listCatalog() {
+  let fingerprint;
+  try {
+    fingerprint = catalogFingerprint();
+  } catch {
+    return [];
+  }
+  if (catalogCache?.fingerprint === fingerprint) return catalogCache.catalog;
+
   let dirs;
   try {
     dirs = fs.readdirSync(CATALOG_DIR, { withFileTypes: true })
@@ -128,6 +157,12 @@ export function listCatalog() {
     } catch {
       // Una skill con symlinks/entradas especiales no es instalable.
     }
+  }
+  // Si el árbol cambió durante el cálculo no se cachea un resultado mezclado.
+  try {
+    if (catalogFingerprint() === fingerprint) catalogCache = { fingerprint, catalog };
+  } catch {
+    // La respuesta calculada sigue siendo válida para esta llamada puntual.
   }
   return catalog;
 }
@@ -199,8 +234,9 @@ function catalogEntryFor(dirName, catalog = listCatalog()) {
 
 function destinationFor(claudeDir, dirName) {
   const skillsDir = path.resolve(path.join(claudeDir, 'skills'));
-  const destination = path.resolve(path.join(claudeDir, 'skills', dirName));
-  if (!destination.startsWith(`${skillsDir}${path.sep}`)) {
+  const destination = path.resolve(skillsDir, dirName);
+  const relative = path.relative(skillsDir, destination);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
     const error = new Error('La ruta destino sale del espacio de skills.');
     error.code = 'unsafe_path';
     throw error;
@@ -274,10 +310,11 @@ export function installSkill(claudeDir, dirName, catalog = listCatalog()) {
   let preserveStage = false;
   try {
     copyTreeWithoutSymlinks(path.join(CATALOG_DIR, dirName), stagedSkill);
+    const installedHash = hashSkillDir(stagedSkill);
     writeJsonAtomic(path.join(stagedSkill, MARKER_NAME), {
       source: MARKER_SOURCE,
       dirName,
-      hash: validated.entry.hash,
+      hash: installedHash,
       installedAt: Date.now(),
     }, { mode: 0o600, space: 2 });
 
@@ -306,17 +343,21 @@ export function installSkill(claudeDir, dirName, catalog = listCatalog()) {
     } else {
       fs.renameSync(stagedSkill, destination);
     }
-    return { ok: true, dirName, hash: validated.entry.hash };
+    return { ok: true, dirName, hash: installedHash };
   } finally {
     if (!preserveStage) fs.rmSync(stageRoot, { recursive: true, force: true });
   }
 }
 
 export function uninstallSkill(claudeDir, dirName) {
-  const validated = catalogEntryFor(dirName);
-  if (validated.error) return validated.error;
+  if (typeof dirName !== 'string' || !SKILL_NAME_RE.test(dirName)) {
+    return validationError('invalid_name', 'Nombre de skill inválido.');
+  }
 
   const { destination } = destinationFor(claudeDir, dirName);
+  if (!destinationExists(destination)) {
+    return validationError('not_found', 'La skill no está instalada.');
+  }
   if (!isCatalogOwned(destination, dirName)) {
     return validationError('user_owned', 'La skill no pertenece al catálogo.');
   }
@@ -329,11 +370,19 @@ export function reconcileDefaults(claudeDir, dataDir, catalog = listCatalog()) {
   let rawOffered = [];
   try {
     const record = JSON.parse(fs.readFileSync(offeredPath, 'utf8'));
-    if (record && Array.isArray(record.offered)) {
-      rawOffered = record.offered.filter((dirName) => typeof dirName === 'string');
+    if (!record || !Array.isArray(record.offered)
+      || record.offered.some((dirName) => typeof dirName !== 'string')) {
+      throw new Error('El registro de defaults tiene un formato inválido.');
     }
-  } catch {
-    // Registro ausente o corrupto: falla abierto para no romper la carga.
+    rawOffered = record.offered;
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      // Primera carga: todavía no hay defaults ofrecidos.
+    } else {
+      // Ante corrupción no se reinstala nada: se preserva la intención previa.
+      console.warn('[skills] Registro de defaults corrupto; se omite la reconciliación:', error?.message || error);
+      return { installed: [], skipped: [], failed: [] };
+    }
   }
 
   const offered = new Set(rawOffered);
@@ -370,10 +419,20 @@ export function reconcileDefaults(claudeDir, dataDir, catalog = listCatalog()) {
   // desinstalación deliberada. `user_owned` también cuenta como evaluada porque
   // nunca debe pisarse; un fallo de I/O no se registra y así puede reintentarse.
   if (offered.size !== new Set(rawOffered).size) {
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    writeJsonAtomic(offeredPath, {
-      offered: [...offered].sort((a, b) => a.localeCompare(b)),
-    }, { mode: 0o600, space: 2 });
+    try {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      writeJsonAtomic(offeredPath, {
+        offered: [...offered].sort((a, b) => a.localeCompare(b)),
+      }, { mode: 0o600, space: 2 });
+    } catch (error) {
+      // Las instalaciones ya ocurrieron: se informa sin ocultar `reconciled`.
+      console.warn('[skills] No se pudo guardar el registro de defaults:', error?.message || error);
+      failed.push({
+        dirName: DEFAULTS_OFFERED_NAME,
+        code: error?.code || 'ledger_write_failed',
+        error: String(error?.message || error),
+      });
+    }
   }
 
   return { installed, skipped, failed };

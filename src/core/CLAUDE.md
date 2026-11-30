@@ -126,8 +126,8 @@ refresca cada 20 s de por vida; `/activity`, poleteado cada ~2 s, no sufre los
 observa a sí mismo. `padTelemetry` es un `EventEmitter` best-effort para los
 demás requests del cliente: un fallo al emitir nunca puede romper el request.
 La caché de GET se indexa por `url + sha256(token)[0..16] + urlPath`; sin token
-no cachea. `startCacheSweep` sólo refresca entradas del host (URL default + tag
-de su token) y poda por TTL las de inquilinos: jamás usa el token host para sus datos) ·
+no cachea. Cada hit actualiza `lastUsed`; `startCacheSweep` no se solapa, descarta toda
+entrada ociosa >10 min y borra la del host si su refresh falla, sin usar jamás su token para datos tenant) ·
 pad-provision(contraseña aleatoria con `crypto.randomBytes`; el listado de
 workspaces valida `status` y normaliza respuestas array o `{workspaces}`) ·
 closed-envelope(sobre cerrado + ledger de intentos de IA: el enum del
@@ -200,8 +200,8 @@ del sitio YA ES la biblioteca "Shared Documents" ⇒ el path del item es
 que pide reconectar Microsoft porque el token viejo no tiene el scope.
 `downloadFile(...,{root})` y `uploadFile(...,{as,root})` confinan la ruta local
 con `path.relative` + `realpath` del ancestro existente para destinos nuevos.
-Sin `root`, el HOME aísla al inquilino y el host conserva el comportamiento;
-PENDIENTE: bin/cwc-sharepoint.js debe pasar `root` explícito) ·
+`root` es obligatorio y `bin/cwc-sharepoint.js` pasa siempre `userFileRoot(owner)`;
+si falta, el cliente falla con `SHAREPOINT_ROOT_REQUIRED`) ·
 tool-policy(NÚCLEO de gobernanza de permisos del chat interactivo —
 NO es motor, es plomería in-process como sdk-settings/paths: el
 estado del modo lo persiste el server (Chat.permissionMode→chats.json)

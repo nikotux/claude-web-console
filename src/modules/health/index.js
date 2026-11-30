@@ -24,7 +24,7 @@ import { listUsers } from '../../core/users.js';
 import { PAD_DEFAULT_URL } from '../../core/pad-url.js';
 import { ownerForSession } from '../../core/session-names.js';
 import {
-  readReview, writeReview, isRunning, isFixing, writeFixLock, findingId, findingSig, readSolved,
+  readReview, writeReview, isRunning, isFixing, writeFixLock, clearFixLock, findingId, findingSig, readSolved,
   writeLock, clearLock,
   markFindingResolved,
   readDismissed, recordDismissed, removeDismissed,
@@ -1563,39 +1563,45 @@ async function padBackboneStats() {
 }
 
 async function runChecks() {
+  const safeCheck = async (id, fn) => {
+    try { return await fn(); }
+    catch (err) {
+      return { id, status: 'warn', detail: `el chequeo falló: ${String(err?.message || err).slice(0, 200)}` };
+    }
+  };
   const checks = await Promise.all([
-    Promise.resolve(checkServer()),
-    checkRecursos(),
-    checkSystemd(),
-    checkTmux(),
-    checkTmuxOwner(),
-    Promise.resolve(checkRunners()),
-    Promise.resolve(checkObserver()),
-    Promise.resolve(checkClaudeCred()),
-    Promise.resolve(checkCert()),
-    checkGit(),
-    checkSyntax(),
-    checkDisk(),
-    Promise.resolve(checkData()),
-    Promise.resolve(checkDeps()),
-    Promise.resolve(checkVendorDrift()),
-    checkUnifiBridge(),
-    Promise.resolve(checkTolkienContextSync()),
-    Promise.resolve(checkFichasModulo()),
-    Promise.resolve(checkFacetas()),
-    checkI18n(),
-    Promise.resolve(checkCrossWorld()),
-    Promise.resolve(checkTolkienEnvs()),
-    Promise.resolve(checkOnboardProvisioning()),
-    checkOnboarding(),
-    Promise.resolve(checkDockerHygiene()),
-    checkPadBackbone(),
-    checkPadGrafo(),
-    checkPoolGrafo(),
-    checkPadIndex(),
-    checkPadBootstrap(),
-    checkAncla(),
-    checkSponsoredUsage(),
+    safeCheck('server', checkServer),
+    safeCheck('recursos', checkRecursos),
+    safeCheck('systemd', checkSystemd),
+    safeCheck('tmux', checkTmux),
+    safeCheck('tmux-owner', checkTmuxOwner),
+    safeCheck('runners', checkRunners),
+    safeCheck('observer', checkObserver),
+    safeCheck('claude-cred', checkClaudeCred),
+    safeCheck('cert', checkCert),
+    safeCheck('git', checkGit),
+    safeCheck('syntax', checkSyntax),
+    safeCheck('disk', checkDisk),
+    safeCheck('data', checkData),
+    safeCheck('deps', checkDeps),
+    safeCheck('vendor-drift', checkVendorDrift),
+    safeCheck('unifi-bridge', checkUnifiBridge),
+    safeCheck('tolkien-context', checkTolkienContextSync),
+    safeCheck('fichas-modulo', checkFichasModulo),
+    safeCheck('facetas', checkFacetas),
+    safeCheck('i18n', checkI18n),
+    safeCheck('cross-world', checkCrossWorld),
+    safeCheck('tolkien-envs', checkTolkienEnvs),
+    safeCheck('onboard-provisioning', checkOnboardProvisioning),
+    safeCheck('onboarding', checkOnboarding),
+    safeCheck('docker-hygiene', checkDockerHygiene),
+    safeCheck('pad-backbone', checkPadBackbone),
+    safeCheck('pad-grafo', checkPadGrafo),
+    safeCheck('pozo-grafo', checkPoolGrafo),
+    safeCheck('pad-index', checkPadIndex),
+    safeCheck('pad-bootstrap', checkPadBootstrap),
+    safeCheck('ancla', checkAncla),
+    safeCheck('sponsored-usage', checkSponsoredUsage),
   ]);
   const count = (s) => checks.filter((c) => c.status === s).length;
   return {
@@ -1629,16 +1635,24 @@ function spawnReview(full, requester) {
   // runner pisa el pid:0 con su pid real al arrancar; readLock() le hace reconocer
   // el placeholder como reserva propia y NO suicidarse (ver cwc-health-runner.js).
   writeLock(0);
-  const logFd = fss.openSync(HEALTH_LOG, 'a');
-  const args = [HEALTH_RUNNER];
-  if (full) args.push('--full'); // ignora la caché → re-audita TODO
-  const child = spawn(process.execPath, args, {
-    detached: true, stdio: ['ignore', logFd, logFd], env,
-  });
-  child.on('error', () => { try { clearLock(); } catch { /* noop */ } }); // spawn falló → liberar la reserva
-  child.unref();
-  fss.closeSync(logFd);
-  return true;
+  let logFd = null;
+  try {
+    logFd = fss.openSync(HEALTH_LOG, 'a');
+    const args = [HEALTH_RUNNER];
+    if (full) args.push('--full'); // ignora la caché → re-audita TODO
+    const child = spawn(process.execPath, args, {
+      detached: true, stdio: ['ignore', logFd, logFd], env,
+    });
+    child.on('error', () => { try { clearLock(); } catch { /* noop */ } }); // spawn falló → liberar la reserva
+    child.unref();
+    fss.closeSync(logFd);
+    logFd = null;
+    return true;
+  } catch (err) {
+    if (logFd != null) try { fss.closeSync(logFd); } catch { /* noop */ }
+    try { clearLock(); } catch { /* noop */ }
+    throw err;
+  }
 }
 
 // Lanza el runner de auto-fix (resolución autónoma) para UN hallazgo (por id).
@@ -1658,16 +1672,24 @@ function spawnFix(findingIdArg, tandem = false, requester) {
   if (isRunning() || isFixing()) return false;
   fss.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   writeFixLock(0); // placeholder inmediato; el runner lo pisa con su pid real al arrancar (heartbeat)
-  const logFd = fss.openSync(HEALTHFIX_LOG, 'a');
-  const args = [HEALTHFIX_RUNNER, findingIdArg];
-  if (tandem) args.push('--tandem'); // opt-in (2026-07-19): Codex ejecuta, Claude verifica
-  const child = spawn(process.execPath, args, {
-    detached: true, stdio: ['ignore', logFd, logFd], env,
-  });
-  child.on('error', () => { try { clearFixLock(); } catch { /* noop */ } }); // spawn falló → liberar la reserva ya (BUG-44), no esperar los 20s
-  child.unref();
-  fss.closeSync(logFd);
-  return true;
+  let logFd = null;
+  try {
+    logFd = fss.openSync(HEALTHFIX_LOG, 'a');
+    const args = [HEALTHFIX_RUNNER, findingIdArg];
+    if (tandem) args.push('--tandem'); // opt-in (2026-07-19): Codex ejecuta, Claude verifica
+    const child = spawn(process.execPath, args, {
+      detached: true, stdio: ['ignore', logFd, logFd], env,
+    });
+    child.on('error', () => { try { clearFixLock(); } catch { /* noop */ } }); // spawn falló → liberar la reserva ya (BUG-44), no esperar los 20s
+    child.unref();
+    fss.closeSync(logFd);
+    logFd = null;
+    return true;
+  } catch (err) {
+    if (logFd != null) try { fss.closeSync(logFd); } catch { /* noop */ }
+    try { clearFixLock(); } catch { /* noop */ }
+    throw err;
+  }
 }
 
 // Lanza el ORQUESTADOR de batch (Fase B): resuelve varios hallazgos en paralelo
@@ -1947,7 +1969,9 @@ export default {
       } else if (action !== 'reject') {
         return res.status(400).json({ error: 'Acción inválida (approve|reject).' });
       }
-      writeProposals(list.filter((x) => x.id !== id));
+      if (!writeProposals(list.filter((x) => x.id !== id))) {
+        return res.status(500).json({ error: 'No se pudo persistir la decisión de la propuesta.' });
+      }
       res.json({ ok: true });
     });
 
@@ -1987,6 +2011,7 @@ export default {
         }
         res.json({ ok: true });
       } catch (err) {
+        try { clearFixLock(); } catch { /* noop */ }
         res.status(err?.conflict ? 409 : 500).json({ error: `No se pudo lanzar el auto-fix: ${String(err?.message || err).slice(0, 200)}` });
       }
     });
@@ -2001,7 +2026,8 @@ export default {
       if (!id) return res.status(400).json({ error: 'Falta el id del hallazgo.' });
       const summary = String(req.body?.summary || 'Marcado como resuelto manualmente.').slice(0, 400);
       const f = markFindingResolved(id, summary);
-      if (!f) return res.status(404).json({ error: 'Hallazgo inexistente (¿se re-analizó?).' });
+      if (f === false) return res.status(404).json({ error: 'Hallazgo inexistente (¿se re-analizó?).' });
+      if (f === null) return res.status(500).json({ error: 'El hallazgo existe, pero no se pudo persistir como resuelto.' });
       res.json({ ok: true });
     });
 
@@ -2123,7 +2149,7 @@ export default {
         freshProposal.status = action === 'accept' ? 'accepted' : 'rejected';
         freshProposal.decidedAt = Date.now();
         if (padRef) freshProposal.padRef = padRef;
-        writeOpt(fresh);
+        if (!writeOpt(fresh)) return res.status(500).json({ error: 'No se pudo persistir la decisión de optimización.', padRef });
         return res.json({ ok: true, padRef });
       } finally {
         inflightProposals.delete(key);
@@ -2188,7 +2214,7 @@ export default {
         freshProposal.status = action === 'accept' ? 'accepted' : 'rejected';
         freshProposal.decidedAt = Date.now();
         if (padRef) freshProposal.padRef = padRef;
-        writeCoh(fresh);
+        if (!writeCoh(fresh)) return res.status(500).json({ error: 'No se pudo persistir la decisión de coherencia.', padRef });
         return res.json({ ok: true, padRef });
       } finally {
         inflightProposals.delete(key);
@@ -2207,6 +2233,7 @@ export default {
         const started = spawnReview(req.body?.full === true, requesterFor(req));
         res.json({ ...readReview(), running: true, started });
       } catch (err) {
+        try { clearLock(); } catch { /* noop */ }
         res.status(err?.conflict ? 409 : 500).json({ error: `No se pudo lanzar la revisión: ${String(err?.message || err).slice(0, 200)}` });
       }
     });
@@ -2244,7 +2271,9 @@ export default {
     });
     r.post('/scan-all', (req, res) => {
       if (!isAdmin(req)) return res.status(403).json({ error: 'El escaneo consume tokens (requiere administrador).' });
-      if (isScanRunning()) return res.status(409).json({ error: 'Ya hay un escaneo de salud en curso.' });
+      if (isScanRunning() || isRunning() || isFixing() || isBatchRunning() || isOptRunning() || isCohRunning()) {
+        return res.status(409).json({ error: 'Ya hay una tarea de Salud en curso; esperá a que termine.' });
+      }
       const requester = requesterFor(req);
       try { requesterSdkEnv(requester); }
       catch (err) { return res.status(err?.conflict ? 409 : 500).json({ error: `No se pudo lanzar el escaneo: ${String(err?.message || err).slice(0, 200)}` }); }

@@ -495,11 +495,11 @@ function publicWindowPlan(plan) {
 }
 
 export function planContextWindows(overrides = {}, scope = hostScope()) {
-  return publicWindowPlan(createContextWindowPlan(overrides, scope));
+  return publicWindowPlan(createContextWindowPlan(overrides, scope, false));
 }
 
 function renderManagedSectionResult(overrides = {}, scope = hostScope()) {
-  return createContextWindowPlan(overrides, scope).managedResult;
+  return createContextWindowPlan(overrides, scope, false).managedResult;
 }
 
 export function renderManagedSection(overrides = {}, scope = hostScope()) {
@@ -528,7 +528,7 @@ function renderPlaybookForPlan(plan) {
 }
 
 export function renderPlaybook(scope = hostScope()) {
-  return renderPlaybookForPlan(createContextWindowPlan({}, scope));
+  return renderPlaybookForPlan(createContextWindowPlan({}, scope, false));
 }
 
 // Bloque completo con marcadores (lo que buscamos/reemplazamos en el archivo).
@@ -539,7 +539,7 @@ function managedBlockResult(overrides = {}, scope = hostScope()) {
 // PLAN-3237: el render por ventanas garantiza el presupuesto; adoptar feedback
 // nunca falla por espacio y el master conserva todas las unidades.
 export function measureMirrorBytes(overrides = {}, scope = hostScope()) {
-  return createContextWindowPlan(overrides, scope).mirrorBytes;
+  return createContextWindowPlan(overrides, scope, false).mirrorBytes;
 }
 
 function ensureGitExclude(projectDir) {
@@ -566,6 +566,13 @@ function writePlaybook(scope, playbookFile) {
   if (existing === next) return { ok: true, changed: false };
   writeFileAtomic(playbookFile, next, { mode: 0o644 });
   return { ok: true, changed: true };
+}
+
+function hasCorruptManagedMarkers(text) {
+  const starts = text.split(MARK_START).length - 1;
+  const ends = text.split(MARK_END).length - 1;
+  if (starts > 1 || ends > 1 || starts !== ends) return true;
+  return starts === 1 && text.indexOf(MARK_END) < text.indexOf(MARK_START);
 }
 
 // Clasifica sin escribir: un clon sin el par completo de masters es semilla y
@@ -656,11 +663,15 @@ export function syncToTolkien(scope = hostScope()) {
       return { ok: false, reason: 'foreign-refs', foreignRefs, sanitizedRefs };
     }
 
-    ensureGitExclude(projectDir);
-    const playbook = writePlaybook(scope, playbookFile);
     let existing = '';
     let fileExisted = false;
     try { existing = fss.readFileSync(mirrorFile, 'utf8'); fileExisted = true; } catch { /* no existe aún */ }
+    if (hasCorruptManagedMarkers(existing)) {
+      return { ok: false, reason: 'marcadores-corruptos' };
+    }
+
+    ensureGitExclude(projectDir);
+    const playbook = writePlaybook(scope, playbookFile);
 
     let next;
     const i = existing.indexOf(MARK_START);

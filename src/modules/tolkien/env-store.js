@@ -128,9 +128,13 @@ export function allocatePort() {
   const used = new Set(listEnvs()
     // El puerto se considera ocupado mientras EXISTA el worktree, no mientras el
     // dev-server esté vivo: 'down'/'error' describen el server, y un entorno caído
-    // conserva worktree, rama, DB y su puerto reservado — puede revivir. Filtrar por
-    // isEnvAlive acá le regalaba el mismo puerto a dos entornos (BUG-2076).
-    .filter((rec) => rec.worktree && fs.existsSync(rec.worktree))
+    // conserva worktree, rama, DB y su puerto reservado — puede revivir. Un record
+    // no terminal también reserva el puerto antes de que el runner le asigne el
+    // worktree; filtrar solo por worktree abría una ventana de doble asignación.
+    .filter((rec) => (
+      (rec.worktree && fs.existsSync(rec.worktree))
+      || isEnvAlive(rec)
+    ))
     .map((rec) => Number(rec.port))
     .filter((port) => Number.isInteger(port)));
   for (let port = min; port <= max; port += 1) {

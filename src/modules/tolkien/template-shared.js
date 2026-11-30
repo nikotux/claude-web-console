@@ -274,9 +274,10 @@ export function templateStatus(job) {
 }
 
 export function spawnTemplateBuild() {
-  fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true, mode: 0o700 });
-  const logFd = fs.openSync(LOG_FILE, 'a');
+  let logFd;
   try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true, mode: 0o700 });
+    logFd = fs.openSync(LOG_FILE, 'a');
     const child = spawn(process.execPath, [RUNNER], {
       detached: true, stdio: ['ignore', logFd, logFd], env: process.env,
     });
@@ -288,13 +289,15 @@ export function spawnTemplateBuild() {
       } catch { /* noop */ }
     });
     child.unref();
+    return true;
   } catch (err) {
     try { fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] spawn THROW: ${err?.message || err}\n`); } catch { /* noop */ }
     try {
       const j = readTemplateJob();
       if (j && j.running) writeTemplateJob({ ...j, running: false, error: 'No se pudo iniciar el runner de build de plantilla.', finishedAt: Date.now() });
     } catch { /* noop */ }
+    return false;
   } finally {
-    fs.closeSync(logFd);
+    try { if (logFd !== undefined) fs.closeSync(logFd); } catch { /* noop */ }
   }
 }

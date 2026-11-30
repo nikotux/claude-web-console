@@ -79,9 +79,22 @@ function resolveContact(contactId, githubLogin) {
 // Lanza el runner de envío desk/teams (desacoplado, consume tokens).
 function spawnSendRunner(jobId) {
   ensureDir();
-  const child = spawn(process.execPath, [SEND_RUNNER, jobId], { detached: true, stdio: 'ignore', env: process.env });
-  child.on('error', (err) => { try { console.error('[comms] no se pudo lanzar el send-runner:', String(err?.message || err)); } catch { /* noop */ } });
-  child.unref();
+  let failed = false;
+  const fail = (err) => {
+    if (failed) return;
+    failed = true;
+    const job = readSendJob(jobId);
+    if (!job || job.status !== 'running') return;
+    const error = `No se pudo lanzar el send-runner: ${String(err?.message || err).slice(0, 240)}`;
+    writeSendJobRaw(jobId, { ...job, status: 'error', result: null, error, updatedAt: Date.now() });
+    appendOutbox({ channel: job.channel, action: job.action, to: job.payload?.ticketNumber ? `ticket #${job.payload.ticketNumber}` : (job.contactId || 'externo'), ref: job.payload?.ticketNumber ? `ticket #${job.payload.ticketNumber}` : null, contactId: job.contactId, text: job.payload?.text || '', actor: job.actor, ok: false, error });
+    try { console.error('[comms]', error); } catch { /* noop */ }
+  };
+  try {
+    const child = spawn(process.execPath, [SEND_RUNNER, jobId], { detached: true, stdio: 'ignore', env: process.env });
+    child.once('error', fail);
+    child.unref();
+  } catch (err) { fail(err); }
 }
 
 // ===== API PRINCIPAL: sendComm =====

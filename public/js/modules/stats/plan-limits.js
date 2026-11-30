@@ -34,6 +34,7 @@ export default {
     let requestVersion = 0;
     let freshInFlight = false;
     let freshPromise = null;
+    let pollInFlight = false;
 
     function paint(data) {
       if (!canRender(data)) {
@@ -78,10 +79,11 @@ export default {
       } catch { /* noop */ }
     }
     async function tick() {
-      if (document.hidden || freshInFlight) return;
+      if (document.hidden || freshInFlight || pollInFlight) return;
+      pollInFlight = true;
       const version = ++requestVersion;
       try {
-        const data = await fetchLimits(); // sin fresh: reusa el caché de 60 s
+        const data = await fetchLimits(false, { signal: AbortSignal.timeout(10000) }); // sin fresh: reusa el caché de 60 s
         if (version === requestVersion) {
           writeCache('plan-limits', data);
           paint(data);
@@ -93,6 +95,8 @@ export default {
           el.hidden = false;
           el.innerHTML = `<div class="lim-head">${t('stats.limits.title', 'Límites del plan')}</div><div class="lim-err">${t('stats.limits.noData', 'sin datos')}</div>`;
         }
+      } finally {
+        pollInFlight = false;
       }
     }
     tick();

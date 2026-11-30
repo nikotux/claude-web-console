@@ -713,15 +713,25 @@ export class ChatTab {
       this._sendTyping();
     });
 
-    fetch('/api/whoami', { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((me) => {
-        this.me = me?.username || me?.host || null;
-        if (this.isSala) this._rebuildAvatarKeys();
-        this._refreshSalaIdentity();
-        if (this._slashPop && this._slashKind === 'mention') this._slashUpdate();
-      })
-      .catch(() => { /* sin identidad: la sala sigue funcionando, sin alineación propia */ });
+    void (async () => {
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, 2000));
+        try {
+          const res = await fetch('/api/whoami', { cache: 'no-store' });
+          const me = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(me?.error || `HTTP ${res.status}`);
+          this.me = me?.username || me?.host || null;
+          if (this.isSala) this._rebuildAvatarKeys();
+          this._refreshSalaIdentity();
+          if (this._slashPop && this._slashKind === 'mention') this._slashUpdate();
+          return;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      console.warn('[chat] no se pudo resolver la identidad después de reintentar:', lastError);
+    })();
 
     // ===== Adjuntos (Fase 3): UN solo botón 📎 + pegar + arrastrar =====
     // La consola detecta el tipo de cada archivo sola (no hay botones por tipo).

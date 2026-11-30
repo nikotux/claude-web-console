@@ -21,6 +21,7 @@ const PATHS = {
   chevronRight: `<polyline points="9,5 16,12 9,19"/>`,
   chevronDown: `<polyline points="5,9 12,16 19,9"/>`,
   chevronLeft: `<polyline points="15,5 8,12 15,19"/>`,
+  back: `<line x1="21" y1="12" x2="4.5" y2="12"/><polyline points="10,6 4,12 10,18"/>`,
   refresh: `<path d="M20 11a8 8 0 0 0-14.6-4.6M4 13a8 8 0 0 0 14.6 4.6"/><polyline points="19,4 19,9 14,9"/><polyline points="5,20 5,15 10,15"/>`,
   terminal: `<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7,9 11,12.5 7,16"/><line x1="12" y1="16" x2="16" y2="16"/>`,
   // "Mi Consola" (este proyecto): monitor de escritorio con el prompt >_ —
@@ -36,6 +37,9 @@ const PATHS = {
   // Salvavidas: ayuda y asistencia.
   lifebuoy: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="5.6" y1="5.6" x2="9.2" y2="9.2"/><line x1="18.4" y1="5.6" x2="14.8" y2="9.2"/><line x1="5.6" y1="18.4" x2="9.2" y2="14.8"/><line x1="18.4" y1="18.4" x2="14.8" y2="14.8"/>`,
   search: `<circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/>`,
+  send: `<path d="M3 4l18 8-18 8 4-8z"/><line x1="7" y1="12" x2="21" y2="12"/>`,
+  warning: `<path d="M12 3 22 21H2z"/><line x1="12" y1="9" x2="12" y2="14"/><line x1="12" y1="18" x2="12" y2="18.01"/>`,
+  rest: `<polygon points="12,3 21,12 12,21 3,12"/>`,
   language: `<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M4.4 8h15.2M4.4 16h15.2"/>`,
   clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/>`,
   gitCommit: `<circle cx="12" cy="12" r="3.2"/><line x1="3" y1="12" x2="8.8" y2="12"/><line x1="15.2" y1="12" x2="21" y2="12"/>`,

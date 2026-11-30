@@ -22,7 +22,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { isRateLimit } from '../src/core/query-retry.js';
 import {
   ROOT, readBatch, writeBatch, writeBatchLock, clearBatchLock, otherBatchAlive,
-  fixPrompt, fixQueryOptions, readReview, writeReview, recordSolved, markFindingDismissed, findingId, addProposal,
+  fixPrompt, fixQueryOptions, parseFixVerdict, readReview, writeReview, recordSolved, markFindingDismissed, findingId, addProposal,
   FIX_TIMEOUT_MS, HEARTBEAT_MS,
 } from '../src/modules/health/shared.js';
 import { createSandbox, extractPatch, removeSandbox, integratePatch, pruneSandboxes, WT_BASE } from '../src/modules/health/worktree.js';
@@ -115,22 +115,23 @@ async function main() {
     try {
       const wt = createSandbox(it.id);
       const out = await runFix(it, wt);
-      if (/FIXOK/.test(out)) {
+      const verdict = parseFixVerdict(out);
+      if (verdict.status === 'FIXOK') {
         const patch = extractPatch(wt);
         fss.writeFileSync(patchPath(it.id), patch, { mode: 0o600 });
         it.status = 'ready';
-        it.fixSummary = (out.match(/FIXOK\s*(.*)/)?.[1] || '').trim().slice(0, 300);
+        it.fixSummary = verdict.detail.slice(0, 300);
         const inv = out.match(/PROPOSED-INVARIANT\s+([^\n]+?)\s*\|\s*([^\n]+)/i);
         if (inv) addProposal({ text: inv[1].trim(), match: inv[2].trim() || (it.file || '').split(':')[0], fromFinding: it });
         log(`  ready ${it.area}`);
-      } else if (/FIXNONE/.test(out) || /falso positivo/i.test(out)) {
+      } else if (verdict.status === 'FIXNONE') {
         // No era un bug: el modelo lo descartó (falso positivo). NO es un fallo.
         it.status = 'dismissed';
-        it.error = (out.match(/FIXNONE\s*(.*)/)?.[1] || out.match(/falso positivo[^\n]*/i)?.[0] || 'no era un bug').trim().slice(0, 200);
+        it.error = (verdict.detail || 'no era un bug').slice(0, 200);
         log(`  DISMISS ${it.area}: ${it.error}`);
       } else {
         it.status = 'failed';
-        it.error = (out.match(/FIXFAIL\s*(.*)/)?.[1] || 'sin confirmación del modelo').trim().slice(0, 200);
+        it.error = (verdict.detail || 'sin confirmación del modelo').slice(0, 200);
         log(`  FAIL ${it.area}: ${it.error}`);
       }
     } catch (err) {

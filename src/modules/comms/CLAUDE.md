@@ -24,7 +24,9 @@ sondea sin caché el PR mergeado actualizado más reciente; `githubUserExists()`
 resuelve existencia, login canónico y nombre con caché corta),
 `gateway-shared.js`
 (GATEWAY de envíos Desk/Teams/GitHub — lo importa el CLI
-`bin/cwc-comms.js`; el send-runner aborta a los 5 min y persiste `status:"timeout"`), `teams-shared.js` · `chatbot-shared.js` ·
+`bin/cwc-comms.js`; el send-runner aborta a los 5 min: antes de escribir persiste
+`status:"timeout"`/`"error"`, y tras una posible escritura usa `status:"unknown"`
+con aviso de verificar antes de reintentar), `teams-shared.js` · `chatbot-shared.js` ·
 `analyze-shared.js` (usados por los runners `bin/cwc-comms-*.js`), y
 `whatsapp-transcribe.js` (transcripción de voz, ver abajo). El
 reemplazo del dashboard NO es otro inbox: es el FLUJO DE SEGUIMIENTO

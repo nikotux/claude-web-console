@@ -2296,3 +2296,9 @@ puedan anidar las tarjetas sin inferir parentesco por títulos.
 - Invitador de sala: ser dueño de TU sala ≠ ser administrador de la instancia.
   `ownedChat` protege el chat, no el padrón; tanto el listado como la invitación
   deben aplicar además la misma política fail-closed de vista Y de acción.
+
+## Endurecimiento Salud 2026-11
+- `/adopt` queda owner-scoped y clampa el destino con `safeCwd`; `allow` y `fableCeiling` aceptan únicamente booleanos reales.
+- El refresh manual del Índice exige dueño/oversight y `ownerSdkEnv` resuelve credenciales de inquilinos exclusivamente vía sponsorship, siempre fail-closed.
+- `spawnRunner` libera fd y placeholder propio ante fallo; abortar un permiso emite `permission_closed`; UniFi se registra únicamente para el host.
+- `runGit` de `codex-shared.js` decodifica Buffers preservando multibyte partido, que antes corrompía el sembrado de worktrees.

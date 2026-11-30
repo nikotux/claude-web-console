@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from './atomic-write.js';
+import { padContextForUser } from './pad-context.js';
+import { hostUser } from './user-space.js';
 import {
   addComment,
   createItem,
@@ -19,8 +21,8 @@ import {
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 const SUMMARY_MAX_CHARS = 8000;
 const PAD_TIMEOUT_MS = 4000;
-const PAD_WORKSPACE = 'tolkien';
 const PAD_COLLECTION = 'docs';
+const MAX_SNAPSHOTS_PER_CHAT = 20;
 const memoryRoot = path.join(os.homedir(), '.cwc', 'compact-memory');
 
 function safeSegment(value) {
@@ -43,6 +45,37 @@ function readState(file) {
 
 function writeJson(file, value) {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function pruneSnapshots(chatDir) {
+  try {
+    const snapshots = fs.readdirSync(chatDir)
+      .filter((name) => /^\d+\.json$/.test(name))
+      .sort((a, b) => Number(b.slice(0, -5)) - Number(a.slice(0, -5)));
+    for (const name of snapshots.slice(MAX_SNAPSHOTS_PER_CHAT)) {
+      try { fs.unlinkSync(path.join(chatDir, name)); } catch { /* poda best-effort */ }
+    }
+  } catch { /* poda best-effort */ }
+}
+
+function ownerFromArgv() {
+  const inline = process.argv.find((arg) => arg.startsWith('--owner='));
+  if (inline) return inline.slice('--owner='.length);
+  const index = process.argv.indexOf('--owner');
+  return index >= 0 ? process.argv[index + 1] : null;
+}
+
+function resolveOwner(owner) {
+  return String(owner || ownerFromArgv() || process.env.CWC_OWNER || process.env.OWNER || '').trim() || null;
+}
+
+function padOptionsForOwner(owner, signal) {
+  if (!owner) return null;
+  let ctx;
+  try { ctx = padContextForUser(owner); } catch { return null; }
+  if (owner === hostUser()) return { workspace: 'console', signal };
+  if (!ctx?.workspace || !ctx?.token) return null;
+  return { ctx, signal };
 }
 
 async function readTranscriptTail(transcriptPath) {
@@ -226,8 +259,9 @@ async function persistExisting(item, record, opts) {
   await addDigestComment(current.ref, record.digest, opts);
 }
 
-async function persistToPad(record, signal) {
-  const opts = { workspace: PAD_WORKSPACE, signal };
+async function persistToPad(record, signal, owner) {
+  const opts = padOptionsForOwner(owner, signal);
+  if (!opts) return;
   const title = padTitle(record.session_id);
   signal.throwIfAborted();
   const search = await searchItems(record.session_id, { ...opts, limit: 50 });
@@ -251,7 +285,7 @@ async function persistToPad(record, signal) {
   if (!created.ok) throw new Error(created.error || 'Pad create falló');
 }
 
-async function withPadTimeout(record) {
+async function withPadTimeout(record, owner) {
   const signal = AbortSignal.timeout(PAD_TIMEOUT_MS);
   let abortListener;
   const aborted = new Promise((_, reject) => {
@@ -259,14 +293,15 @@ async function withPadTimeout(record) {
     signal.addEventListener('abort', abortListener, { once: true });
   });
   try {
-    await Promise.race([persistToPad(record, signal), aborted]);
+    await Promise.race([persistToPad(record, signal, owner), aborted]);
   } finally {
     signal.removeEventListener('abort', abortListener);
   }
 }
 
-export function compactMemoryHook({ chatId, cwd, onWrite } = {}) {
+export function compactMemoryHook({ chatId, cwd, owner, onWrite } = {}) {
   const normalizedChatId = String(chatId || '').trim() || 'unknown-chat';
+  const resolvedOwner = resolveOwner(owner);
   const chatDir = path.join(memoryRoot, safeSegment(normalizedChatId));
   const stateFile = path.join(chatDir, 'state.json');
 
@@ -342,12 +377,13 @@ export function compactMemoryHook({ chatId, cwd, onWrite } = {}) {
 
           const snapshotFile = path.join(chatDir, `${Date.now()}.json`);
           writeJson(snapshotFile, record);
+          pruneSnapshots(chatDir);
           state.sessions[sid] = { compaction_count: number, last_snapshot: snapshotFile, pending: null };
           writeJson(stateFile, state);
           try { onWrite?.({ file: snapshotFile, record }); } catch { /* observabilidad best-effort */ }
 
           try {
-            await withPadTimeout(record);
+            await withPadTimeout(record, resolvedOwner);
           } catch (err) {
             console.error('[compact-memory] Pad falló; queda el JSON local:', err?.message || err);
           }

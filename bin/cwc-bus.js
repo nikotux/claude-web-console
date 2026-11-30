@@ -8,6 +8,8 @@
 // Subcomandos:
 //   send [--force] <destino> <mensaje...>
 //                                 una sesión manda un mensaje (lo usa /btw)
+//   send --stdin                  lee de stdin destino + mensaje sin pasarlos
+//                                 por expansión del shell (modo seguro de /btw)
 //   hook-inject                   hooks SessionStart/UserPromptSubmit: imprime
 //                                 los mensajes/lápidas pendientes -> Claude los
 //                                 inyecta como contexto en su próximo turno
@@ -139,7 +141,10 @@ function failSend(message, directory) {
 }
 
 function doSend() {
-  const parsed = parseSendInvocation(process.argv.slice(3));
+  const rawArgs = process.argv[3] === '--stdin'
+    ? [readStdin().replace(/\r?\n$/, '')]
+    : process.argv.slice(3);
+  const parsed = parseSendInvocation(rawArgs);
   if (parsed.error) {
     return failSend(
       parsed.error === 'faltan argumentos' ? SEND_USAGE : parsed.error,

@@ -18,6 +18,7 @@
 import fss from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeJsonAtomic } from '../../core/atomic-write.js';
 import { facetsForUnit, isValidFacetPredicate, matchesFacets } from './facets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -282,7 +283,17 @@ export function appendLearnedInvariant({ match, text, exclude, origen }) {
     throw badRequest('El patrón no coincide con ningún archivo del repo.');
   }
   let arr = [];
-  try { arr = JSON.parse(fss.readFileSync(LEARNED_FILE, 'utf8')); if (!Array.isArray(arr)) arr = []; } catch { arr = []; }
+  let raw = null;
+  try {
+    raw = fss.readFileSync(LEARNED_FILE, 'utf8');
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  if (raw !== null) {
+    try { arr = JSON.parse(raw); }
+    catch { throw new Error('invariants-learned.json contiene JSON inválido; no se sobrescribió.'); }
+    if (!Array.isArray(arr)) throw new Error('invariants-learned.json no contiene un array; no se sobrescribió.');
+  }
   // BUG-1977: la dedup debe comparar exactamente la representación que queda
   // en disco. Así también reconoce las entradas históricas, sin migrar formato.
   const persisted = {
@@ -296,5 +307,5 @@ export function appendLearnedInvariant({ match, text, exclude, origen }) {
     ...(typeof origen === 'string' && origen.trim() ? { origen: origen.trim().slice(0, 200) } : {}),
     addedAt: Date.now(),
   });
-  fss.writeFileSync(LEARNED_FILE, JSON.stringify(arr, null, 2));
+  writeJsonAtomic(LEARNED_FILE, arr, { space: 2 });
 }

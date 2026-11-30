@@ -5,7 +5,6 @@
 // de Microsoft por username y traduce URLs pegadas desde el navegador a rutas
 // de drive de Graph, donde la biblioteca por defecto ya es la raíz.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { getAccessToken } from './connections-store.js';
 
@@ -261,26 +260,10 @@ export async function listFolder(username, site, folderPath = '', { top = 200 } 
 }
 
 function confineLocalPath(absPath, root, { mustExist }) {
-  // El llamador debería pasar su raíz; sin ella, un inquilino queda confinado a su propio espacio
-  // y el host conserva el comportamiento histórico.
-  if (root == null) {
-    const processHome = process.env.HOME || os.homedir();
-    const usersRoots = new Set();
-    try {
-      usersRoots.add(path.join(os.userInfo().homedir, '.cwc-users'));
-    } catch {
-      // Sin una raíz candidata confiable, el host conserva el comportamiento histórico.
-    }
-
-    for (const usersRoot of usersRoots) {
-      const relativeHome = path.relative(usersRoot, processHome);
-      const firstSegment = relativeHome.split(path.sep)[0];
-      if (relativeHome && !path.isAbsolute(relativeHome) && firstSegment !== '..') {
-        root = path.join(usersRoot, firstSegment);
-        break;
-      }
-    }
-    if (root == null) return;
+  if (typeof root !== 'string' || !root.trim()) {
+    const error = new Error('La operación local de SharePoint exige una raíz de confinamiento.');
+    error.code = 'SHAREPOINT_ROOT_REQUIRED';
+    throw error;
   }
 
   const confinementError = new Error('La ruta local queda fuera de la carpeta permitida.');

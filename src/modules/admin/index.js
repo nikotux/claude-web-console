@@ -11,7 +11,10 @@
 //   DELETE /api/admin/users/:username    -> elimina
 //   POST   /api/admin/restart-runners    -> recicla los runners de chat (SIGTERM)
 import express from 'express';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { isAdmin, principalOf, invalidateSessionsForUser } from '../../core/auth.js';
 import {
   listUsers, createUser, setPassword, setAdmin, setOversight, setAwaitingSponsor,
@@ -23,28 +26,42 @@ import { hostUser, sanitizeUserId, userDataDir } from '../../core/user-space.js'
 import { provisionNewUser } from '../onboard/provision-user.js';
 import { pickIdentity } from '../projects/personalization.js';
 
+const execFileAsync = promisify(execFile);
+
 function requireAdmin(req, res, next) {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Requiere administrador.' });
   next();
 }
 
-// PIDs de los runners de chat VIVOS (bin/cwc-chat-runner.js). pgrep -f matchea
-// la línea de comando completa: SOLO los runners, nunca src/server.js (el
-// proceso principal) ni el propio pid. Exit 1 de pgrep = sin coincidencias, no
-// es un error. Se excluye process.pid por las dudas (defensivo).
-function liveRunnerPids() {
+// PIDs de los runners de chat VIVOS (bin/cwc-chat-runner.js). pgrep solo arma
+// la lista de candidatos: cada proceso se confirma contra /proc/<pid>/cmdline
+// antes de señalarlo. Exit 1 de pgrep = sin coincidencias, no es un error.
+async function liveRunnerPids() {
   let out = '';
   try {
-    out = execFileSync('pgrep', ['-f', 'cwc-chat-runner\\.js'], { encoding: 'utf8', timeout: 5000 });
+    ({ stdout: out } = await execFileAsync('pgrep', ['-f', 'cwc-chat-runner\\.js'], { encoding: 'utf8', timeout: 5000 }));
   } catch (e) {
     if (e.signal || e.killed) throw e; // timeout/señal: no fingir que no hay runners
-    if (e.status === 1) return []; // sin runners vivos
+    if (e.code === 1 || e.status === 1) return []; // sin runners vivos
     throw e;
   }
-  return out
+  const candidates = out
     .split('\n')
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isInteger(n) && n > 0 && n !== process.pid);
+  const checked = await Promise.all(candidates.map(async (pid) => {
+    let argv;
+    try {
+      argv = String(await readFile(`/proc/${pid}/cmdline`)).split('\0').filter(Boolean);
+    } catch (e) {
+      if (e.code === 'ENOENT' || e.code === 'ESRCH') return null; // murió entre pgrep y /proc
+      throw e;
+    }
+    const isNode = path.basename(argv[0] || '') === 'node';
+    const isRunner = argv.some((arg) => arg.endsWith('bin/cwc-chat-runner.js'));
+    return isNode && isRunner ? pid : null;
+  }));
+  return checked.filter((pid) => pid !== null);
 }
 
 export default {
@@ -91,12 +108,18 @@ export default {
         if (!id || !listUsers().some((user) => user.username === id)) {
           return res.status(404).json({ error: 'Usuario no encontrado.' });
         }
+        const body = req.body;
+        const hasNestedIdentity = body && Object.prototype.hasOwnProperty.call(body, 'identity');
+        if (!body || typeof body !== 'object' || Array.isArray(body)
+          || (hasNestedIdentity && (!body.identity || typeof body.identity !== 'object' || Array.isArray(body.identity)))) {
+          return res.status(400).json({ error: 'El body debe ser un objeto de identidad válido.' });
+        }
         const dataDir = userDataDir(id);
-        const clean = pickIdentity(req.body);
+        const clean = pickIdentity(body);
         const next = saveInstance({ identity: clean }, { dataDir });
         res.json({ ok: true, identity: next.identity });
       } catch (e) {
-        res.status(500).json({ error: e.message });
+        res.status(e.badRequest ? 400 : (e.conflict ? 409 : 500)).json({ error: e.message });
       }
     });
 
@@ -136,11 +159,13 @@ export default {
       if (oversight !== undefined && typeof oversight !== 'boolean') {
         return res.status(400).json({ error: 'oversight debe ser boolean.' });
       }
-      // Simétrico con `admin`: si vino `password` pero no es un string usable,
-      // rechazar explícito en vez de ignorarlo en silencio (el cliente podría
-      // creer que la contraseña se actualizó cuando no fue así).
-      if (password !== undefined && (typeof password !== 'string' || !password.length)) {
-        return res.status(400).json({ error: 'password debe ser un string no vacío.' });
+      // setPassword no exporta su validador: replicar exactamente su regla acá
+      // permite validar TODO antes de que cualquier setter persista cambios.
+      if (password !== undefined && (typeof password !== 'string' || password.length < 10)) {
+        return res.status(400).json({ error: 'La contraseña debe tener al menos 10 caracteres.' });
+      }
+      if (password === undefined && admin === undefined && oversight === undefined) {
+        return res.status(400).json({ error: 'Ningún parámetro válido enviado (password, admin u oversight).' });
       }
       // Misma familia de guard que el POST y el DELETE: el usuario del sistema
       // no se administra desde acá.
@@ -151,32 +176,41 @@ export default {
       if (principal && principal.username === username) {
         return res.status(409).json({ error: 'No puedes modificar tu propio usuario.' });
       }
+      if (!listUsers().some((user) => user.username === username)) {
+        return res.status(400).json({ error: 'Usuario inexistente.' });
+      }
+      const applied = [];
+      let currentChange = null;
       try {
-        let changed = false;
-        if (typeof password === 'string' && password.length) {
-          setPassword(username, password);
-          // Cambio de contraseña ⇒ revocar sesiones vivas (típico ante cuenta
-          // comprometida): la cookie vieja no debe seguir válida hasta vencer.
-          invalidateSessionsForUser(username);
-          changed = true;
-        }
-        if (typeof admin === 'boolean') {
+        if (admin !== undefined) {
+          currentChange = 'admin';
           setAdmin(username, admin);
-          changed = true;
-          // Democión: revocar las sesiones vivas para que la cookie no siga
-          // operando como admin hasta vencer (re-login toma el flag nuevo).
-          if (admin === false) invalidateSessionsForUser(username);
+          applied.push('admin');
         }
-        if (typeof oversight === 'boolean') {
+        if (oversight !== undefined) {
+          currentChange = 'oversight';
           setOversight(username, oversight);
-          changed = true;
+          applied.push('oversight');
           // Oversight se consulta en vivo en cada request: apagarlo no requiere
           // revocar sesiones, a diferencia de una democión de admin.
         }
-        if (!changed) return res.status(400).json({ error: 'Ningún parámetro válido enviado (password, admin u oversight).' });
-        res.json({ ok: true, changed });
+        // La contraseña va ÚLTIMA: además de persistir el hash, invalida las
+        // sesiones vivas para que una cookie vieja no siga válida hasta vencer.
+        if (password !== undefined) {
+          currentChange = 'password';
+          setPassword(username, password);
+          applied.push('password');
+        }
+        if (admin === false || password !== undefined) {
+          currentChange = 'sesiones';
+          invalidateSessionsForUser(username);
+        }
+        res.json({ ok: true, changed: true });
       } catch (e) {
-        res.status(e.badRequest ? 400 : 500).json({ error: e.message });
+        const partial = applied.length
+          ? ` Cambios ya aplicados: ${applied.join(', ')}. Falló ${currentChange}; verificá su estado antes de reintentar.`
+          : '';
+        res.status(e.badRequest ? 400 : 500).json({ error: `${e.message}${partial}` });
       }
     });
 
@@ -261,11 +295,11 @@ export default {
     // en las corridas headless del SDK tras una credencial OAuth vieja: reciclar
     // los runners los hace re-leer las credenciales frescas del disco. NO reinicia
     // el servicio systemd ni el proceso principal — solo los hijos runner.
-    r.post('/restart-runners', (req, res) => {
+    r.post('/restart-runners', async (req, res) => {
       try {
         const killed = [];
         const failed = [];
-        for (const pid of liveRunnerPids()) {
+        for (const pid of await liveRunnerPids()) {
           try {
             process.kill(pid, 'SIGTERM');
             killed.push(pid);

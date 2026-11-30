@@ -12,6 +12,14 @@ import { pacman } from '../../ui/pacman.js';
 import { t } from '../../ui/i18n.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function requestJson(url, options = {}) {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || t('system.updates.requestError', 'No se pudo completar la solicitud.'));
+  }
+  return data;
+}
 
 const RISK_META = {
   core: { badge: '🧬', cls: 'hr-sev--medium', label: 'motor' },
@@ -82,20 +90,29 @@ export function mountUpdatesPanel(el, ctx = {}) {
   let pollTimer = null;
   let riskTimer = null;
   const state = { census: null, risk: null }; // cache para re-render sin re-fetch
-  const obs = new MutationObserver(() => { if (!el.isConnected) { alive = false; obs.disconnect(); if (pollTimer) clearTimeout(pollTimer); if (riskTimer) clearTimeout(riskTimer); } });
-  obs.observe(document.body, { childList: true, subtree: true });
+  const observedParent = el.parentNode;
+  const obs = new MutationObserver(() => {
+    if (!el.isConnected || (observedParent && el.parentNode !== observedParent)) {
+      alive = false;
+      obs.disconnect();
+      if (pollTimer) clearTimeout(pollTimer);
+      if (riskTimer) clearTimeout(riskTimer);
+    }
+  });
+  if (observedParent) obs.observe(observedParent, { childList: true });
+  else obs.observe(document.body, { childList: true, subtree: true });
 
   const api = {
-    async census(fresh) { return (await fetch('/api/updates' + (fresh ? '?fresh=1' : ''))).json(); },
-    async refresh() { return (await fetch('/api/updates/refresh', { method: 'POST' })).json(); },
-    async run(includeMajors = []) { return (await fetch('/api/updates/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeMajors }) })).json(); },
-    async runStatus() { return (await fetch('/api/updates/run-status')).json(); },
-    async updateNpm(pkg, version) { return (await fetch('/api/updates/npm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pkg, version }) })).json(); },
-    async healthChecks() { try { return (await fetch('/api/health/checks')).json(); } catch { return null; } },
-    async analyze() { return (await fetch('/api/updates/analyze', { method: 'POST' })).json(); },
-    async risk() { try { return (await fetch('/api/updates/risk')).json(); } catch { return null; } },
-    async auditFix() { return (await fetch('/api/updates/audit-fix', { method: 'POST' })).json(); },
-    async sessionBriefing() { return (await fetch('/api/updates/session-briefing', { method: 'POST' })).json(); },
+    async census(fresh) { return requestJson('/api/updates' + (fresh ? '?fresh=1' : '')); },
+    async refresh() { return requestJson('/api/updates/refresh', { method: 'POST' }); },
+    async run(includeMajors = []) { return requestJson('/api/updates/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeMajors }) }); },
+    async runStatus() { return requestJson('/api/updates/run-status'); },
+    async updateNpm(pkg, version) { return requestJson('/api/updates/npm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pkg, version }) }); },
+    async healthChecks() { try { return await requestJson('/api/health/checks'); } catch { return null; } },
+    async analyze() { return requestJson('/api/updates/analyze', { method: 'POST' }); },
+    async risk() { try { return await requestJson('/api/updates/risk'); } catch { return null; } },
+    async auditFix() { return requestJson('/api/updates/audit-fix', { method: 'POST' }); },
+    async sessionBriefing() { return requestJson('/api/updates/session-briefing', { method: 'POST' }); },
   };
   const riskKey = (name, from, to) => `${name}@${from || '?'}->${to || '?'}`;
   const LEVEL_META = {
@@ -182,20 +199,36 @@ export function mountUpdatesPanel(el, ctx = {}) {
 
   function startPolling() {
     if (pollTimer) clearTimeout(pollTimer);
+    let lastJob = null;
     const tick = async () => {
       if (!alive) return;
-      let job = null;
-      try { job = await api.runStatus(); } catch { /* server reiniciándose: reintentar */ }
+      let job;
+      try {
+        job = await api.runStatus();
+      } catch {
+        if (!alive) return;
+        if (lastJob) {
+          root.innerHTML = `<p class="pj-hint">${pacman({ size: 'sm' })} <b>${t('system.updates.reconnecting', 'Reconectando…')}</b></p>${renderProgress(lastJob)}`;
+          wireActions();
+        } else {
+          root.innerHTML = `${pacman({ size: 'sm' })} <span class="hr-summary">${t('system.updates.reconnecting', 'Reconectando…')}</span>`;
+        }
+        pollTimer = setTimeout(tick, 2500);
+        return;
+      }
       if (!alive) return;
       if (job && (job.phase || job.running)) {
+        lastJob = job;
         root.innerHTML = renderProgress(job);
         wireActions();
       }
       if (job && job.running) {
         pollTimer = setTimeout(tick, 2000); // resiliente al reinicio (fetch falla → reintenta)
-      } else {
+      } else if (job && !job.running && (job.phase || job.finishedAt || job.result || job.error)) {
         // Terminó: refrescar el censo para mostrar todo al día.
         setTimeout(() => { if (alive) load(true); }, 1200);
+      } else {
+        pollTimer = setTimeout(tick, 2500);
       }
     };
     tick();
@@ -484,25 +517,67 @@ export function mountUpdatesPanel(el, ctx = {}) {
             ? `\n\n⚠️ ADEMÁS forzás ${majors.length} salto(s) MAYOR(es) bajo tu riesgo: ${majors.join(', ')}.\nPueden romper en runtime — probá la consola después.`
             : '';
           if (!(await confirm(`Se va a:\n\n1. Planear el orden (vulnerabilidades y reversibles primero).\n2. Avisar a las sesiones por interfono y esperar que el fondo repose.\n3. Arreglar vulnerabilidades + actualizar npm estable + Claude CLI + Sistema operativo (apt).\n4. Verificar con node --check + import real del runtime.\n5. Reiniciar el servicio (corta un momento; el trabajo sobrevive).\n6. Mandar "continuar" por interfono.${majorLine}\n\nBetas: nunca.\n\n¿Arrancar?`))) return;
-          const r = await api.run(majors);
-          if (r.error) { await notify(`❌ ${esc(r.error)}`); return; }
-          startPolling();
+          const originalHtml = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = `${pacman({ size: 'sm' })} ${t('system.updates.starting', 'iniciando…')}`;
+          try {
+            await api.run(majors);
+            startPolling();
+          } catch (error) {
+            await notify(`❌ ${error?.message || error}`);
+          } finally {
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = originalHtml;
+            }
+          }
         }
         if (act === 'dismiss-progress') { load(true); }
-        if (act === 'refresh') { root.innerHTML = `${pacman({ size: 'sm' })} <span class="hr-summary">Re-escaneando…</span>`; const d = await api.refresh(); if (!alive) return; state.census = d; render(); }
+        if (act === 'refresh') {
+          root.innerHTML = `${pacman({ size: 'sm' })} <span class="hr-summary">Re-escaneando…</span>`;
+          try {
+            const d = await api.refresh();
+            if (!alive) return;
+            state.census = d;
+            render();
+          } catch (error) {
+            await notify(`❌ ${error?.message || error}`);
+            if (alive) render();
+          }
+        }
         if (act === 'analyze') {
-          const r = await api.analyze();
-          if (r?.error && !r.risk) { await notify(`❌ ${esc(r.error)}`); return; }
-          pollRisk();
+          const originalHtml = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = `${pacman({ size: 'sm' })} ${t('system.updates.analyzing', 'analizando…')}`;
+          try {
+            await api.analyze();
+            pollRisk();
+          } catch (error) {
+            await notify(`❌ ${error?.message || error}`);
+          } finally {
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = originalHtml;
+            }
+          }
         }
         if (act === 'audit-fix') {
           if (!(await confirm('¿Arreglar las vulnerabilidades ahora? Corre `npm audit fix` (seguro, dentro de rango, reversible con git) + node --check. No reinicia.'))) return;
+          const originalHtml = btn.innerHTML;
           btn.disabled = true; btn.innerHTML = `${pacman({ size: 'sm' })} arreglando…`;
-          const r = await api.auditFix();
-          if (!alive) return;
-          if (r?.error) await notify(`❌ ${esc(r.error)}`);
-          else await notify(`✅ Vulnerabilidades procesadas.\n\nSintaxis: ${r.syntax?.ok ? 'OK ✅' : 'FALLÓ ❌'}\n\n${esc((r.detail || '').slice(-200))}`);
-          load(true);
+          try {
+            const r = await api.auditFix();
+            if (!alive) return;
+            await notify(`✅ Vulnerabilidades procesadas.\n\nSintaxis: ${r.syntax?.ok ? 'OK ✅' : 'FALLÓ ❌'}\n\n${(r.detail || '').slice(-200)}`);
+            load(true);
+          } catch (error) {
+            await notify(`❌ ${error?.message || error}`);
+          } finally {
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = originalHtml;
+            }
+          }
         }
         if (act === 'verify') {
           btn.disabled = true;
@@ -515,12 +590,23 @@ export function mountUpdatesPanel(el, ctx = {}) {
         }
         if (act === 'npm') {
           if (!(await confirm(`¿Actualizar ${btn.dataset.pkg} a ${btn.dataset.ver}? (npm install + node --check, reversible con git)`))) return;
+          const originalHtml = btn.innerHTML;
+          const pkg = btn.dataset.pkg;
+          const version = btn.dataset.ver;
           btn.disabled = true; btn.innerHTML = `${pacman({ size: 'sm' })}`;
-          const r = await api.updateNpm(btn.dataset.pkg, btn.dataset.ver);
-          if (!alive) return;
-          if (r?.error) await notify(`❌ ${esc(r.error)}`);
-          else await notify(`✅ ${esc(btn.dataset.pkg)} actualizado. Sintaxis: ${r.syntax?.ok ? 'OK ✅' : 'FALLÓ ❌'}${r.needsRestart ? '\n\n⚠️ Reiniciá para que tome efecto.' : ''}`);
-          load(true);
+          try {
+            const r = await api.updateNpm(pkg, version);
+            if (!alive) return;
+            await notify(`✅ ${pkg} actualizado. Sintaxis: ${r.syntax?.ok ? 'OK ✅' : 'FALLÓ ❌'}${r.needsRestart ? '\n\n⚠️ Reiniciá para que tome efecto.' : ''}`);
+            load(true);
+          } catch (error) {
+            await notify(`❌ ${error?.message || error}`);
+          } finally {
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = originalHtml;
+            }
+          }
         }
       });
     });

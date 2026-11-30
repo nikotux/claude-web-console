@@ -233,16 +233,17 @@ async function toggleConversation(convId) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: convId, mode: target }),
+      signal: AbortSignal.timeout(10000),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'No se pudo cambiar de modo.');
-    entry.switching = false;
     applyConversationMode(entry, data.chat);
     bus.dispatchEvent(new Event('sessions-changed'));
   } catch (err) {
-    entry.switching = false;
     if (entry.tab?.toggleBtn) entry.tab.toggleBtn.disabled = false;
     alertDialog({ title: 'Cambio de modo', message: err.message });
+  } finally {
+    entry.switching = false;
   }
 }
 
@@ -392,7 +393,9 @@ async function apiCreateSession(body) {
 }
 async function apiListSessions() {
   try {
-    const { sessions: list } = await (await fetch('/api/terminal/sessions')).json();
+    const { sessions: list } = await (await fetch('/api/terminal/sessions', {
+      signal: AbortSignal.timeout(10000),
+    })).json();
     return list || [];
   } catch { return []; }
 }
@@ -400,7 +403,9 @@ async function apiListSessions() {
 // ===== ctx: servicios que reciben los módulos =====
 const bus = new EventTarget();
 const whoami = (async () => {
-  try { return await (await fetch('/api/whoami')).json(); } catch { return null; }
+  try {
+    return await (await fetch('/api/whoami', { signal: AbortSignal.timeout(10000) })).json();
+  } catch { return null; }
 })();
 
 async function openSession({ cwd, runClaude, model, title, attach } = {}) {
@@ -799,7 +804,8 @@ if (isMobile()) {
   try {
     if (SOLO_ID) {
       bootMsg('abriendo la conversación…', 70);
-      const chats = await fetch('/api/chat/list').then((r) => r.json()).then((d) => d.chats || []).catch(() => []);
+      const chats = await fetch('/api/chat/list', { signal: AbortSignal.timeout(10000) })
+        .then((r) => r.json()).then((d) => d.chats || []).catch(() => []);
       const info = chats.find((c) => c.id === SOLO_ID);
       if (!info) {
         // conversación inexistente/ajena: aviso legible, no una pantalla en blanco
@@ -827,7 +833,8 @@ if (isMobile()) {
     }
     const [existing, chats] = await Promise.all([
       apiListSessions(),
-      fetch('/api/chat/list').then((r) => r.json()).then((d) => d.chats || []).catch(() => []),
+      fetch('/api/chat/list', { signal: AbortSignal.timeout(10000) })
+        .then((r) => r.json()).then((d) => d.chats || []).catch(() => []),
     ]);
     const live = existing.filter((s) => s.alive);
     // B — progreso honesto: mostrar cuánto se restaura DE VERDAD, no un salto seco.

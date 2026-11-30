@@ -29,7 +29,7 @@ import {
 // recupere el título que tenía antes de reiniciar (ver rehydrate() abajo —
 // antes SIEMPRE usaba basename(cwd) para el título en memoria, ignorando
 // cualquier customTitle ya persistido para esa misma sesión tmux).
-import { loadOwners, loadTitles, setSessionOwner, titleKey } from '../../core/session-names.js';
+import { deleteSessionOwner, loadOwners, loadTitles, setSessionOwner, titleKey } from '../../core/session-names.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TMUX_CONF = path.join(__dirname, 'tmux.cwc.conf');
@@ -38,6 +38,8 @@ const PREFIX = 'cwc-'; // prefijo de nombres de sesión tmux de este proyecto
 // (bare). Distinto de PREFIX a propósito: no se listan ni se rehidratan como
 // terminales normales, pero al vivir en tmux SOBREVIVEN un crash del server.
 const BARE_PREFIX = 'cwct-';
+const TMUX_TIMEOUT_MS = 5000;
+const EXIT_PURGE_GRACE_MS = 60_000;
 let tmuxCommandSeq = 0;
 
 // El server tmux es compartido y de vida larga: un pane hereda SU entorno, no el
@@ -94,7 +96,7 @@ function tmuxQuote(value) {
 
 function sessionExists(name) {
   try {
-    execFileSync('tmux', tmuxArgs('has-session', '-t', `=${name}`), { stdio: 'ignore' });
+    execFileSync('tmux', tmuxArgs('has-session', '-t', `=${name}`), { stdio: 'ignore', timeout: TMUX_TIMEOUT_MS });
     return true;
   } catch { return false; }
 }
@@ -133,6 +135,7 @@ function createTmuxSessionViaFile({ owner, name, envMap, cols, rows, cwd, comman
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
       encoding: 'utf8',
+      timeout: TMUX_TIMEOUT_MS,
     });
   } catch (e) {
     const detail = String(e?.stderr || e?.message || e).trim();
@@ -147,7 +150,7 @@ const validDim = (value) => Number.isInteger(value) && value >= 1 && value <= 10
 // ¿Sigue viva la tmux oculta de una vista TUI? (para re-adjuntar tras reinicio)
 export function bareTmuxAlive(id) {
   try {
-    execFileSync('tmux', tmuxArgs('has-session', '-t', `=${BARE_PREFIX}${id}`), { stdio: 'ignore' });
+    execFileSync('tmux', tmuxArgs('has-session', '-t', `=${BARE_PREFIX}${id}`), { stdio: 'ignore', timeout: TMUX_TIMEOUT_MS });
     return true;
   } catch { return false; }
 }
@@ -156,13 +159,13 @@ export function bareTmuxAlive(id) {
 export function listBareTmuxIds() {
   try {
     const out = execFileSync('tmux', tmuxArgs('list-sessions', '-F', '#{session_name}'),
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: TMUX_TIMEOUT_MS });
     return out.split('\n').filter((n) => n.startsWith(BARE_PREFIX)).map((n) => n.slice(BARE_PREFIX.length));
   } catch { return []; }
 }
 
 export function killBareTmux(id) {
-  try { execFileSync('tmux', tmuxArgs('kill-session', '-t', `=${BARE_PREFIX}${id}`), { stdio: 'ignore' }); }
+  try { execFileSync('tmux', tmuxArgs('kill-session', '-t', `=${BARE_PREFIX}${id}`), { stdio: 'ignore', timeout: TMUX_TIMEOUT_MS }); }
   catch { /* ya no existe */ }
 }
 
@@ -236,6 +239,7 @@ class Session {
         const globalEnv = execFileSync('tmux', tmuxArgs('show-environment', '-g'), {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
+          timeout: TMUX_TIMEOUT_MS,
         });
         for (const line of globalEnv.split('\n')) {
           const separator = line.indexOf('=');
@@ -353,6 +357,8 @@ class Session {
         const waiters = this._exitWaiters;
         this._exitWaiters = [];
         for (const w of waiters) { try { w(); } catch { /* noop */ } }
+        const purgeTimer = setTimeout(() => sessionManager.remove(this.id), EXIT_PURGE_GRACE_MS);
+        purgeTimer.unref();
       } catch (e) { console.error('[terminal]', e); }
     });
 
@@ -383,27 +389,34 @@ class Session {
   // Mata la sesión de verdad (tmux kill-session + pty). Las bare también son
   // tmux (oculta), así que el kill-session aplica igual; attachSpec no (ajena).
   kill() {
+    let killedOwnTmux = false;
     if (!this.attachSpec) {
-      try { execFileSync('tmux', tmuxArgs('kill-session', '-t', `=${this.tmuxName}`), { stdio: 'ignore' }); }
+      try {
+        execFileSync('tmux', tmuxArgs('kill-session', '-t', `=${this.tmuxName}`), { stdio: 'ignore', timeout: TMUX_TIMEOUT_MS });
+        killedOwnTmux = true;
+      }
       catch { /* la sesión puede ya no existir */ }
     }
     try { this.proc?.kill(); } catch { /* noop */ }
     this.alive = false;
+    if (killedOwnTmux && !this.bare) deleteSessionOwner(this.id);
   }
 
   _onData(data) {
-    // Acumula en ring buffer (recortando por cantidad de bytes aproximada).
+    // Acumula en ring buffer; el tope se mide en unidades de código UTF-16.
     this.buffer.push(data);
     this.bufferLen += data.length;
-    const maxBytes = config.scrollback * 120; // ~120 bytes por línea aprox.
-    while (this.bufferLen > maxBytes && this.buffer.length > 1) {
+    const maxUnits = config.scrollback * 120; // ~120 unidades UTF-16 por línea.
+    while (this.bufferLen > maxUnits && this.buffer.length > 1) {
       this.bufferLen -= this.buffer.shift().length;
     }
     // Tope DURO: si el único chunk sobreviviente excede por sí solo el máximo
     // (burst gigante del pty), conservar solo su cola — el replay ya arranca
     // en un límite arbitrario de chunk, así que esto no agrega corte nuevo.
-    if (this.bufferLen > maxBytes && this.buffer.length === 1) {
-      this.buffer[0] = this.buffer[0].slice(-maxBytes);
+    if (this.bufferLen > maxUnits && this.buffer.length === 1) {
+      this.buffer[0] = this.buffer[0].slice(-maxUnits);
+      const first = this.buffer[0].charCodeAt(0);
+      if (first >= 0xDC00 && first <= 0xDFFF) this.buffer[0] = this.buffer[0].slice(1);
       this.bufferLen = this.buffer[0].length;
     }
     this._broadcast(data, /*raw*/ true);
@@ -493,7 +506,7 @@ class SessionManager {
       out = execFileSync(
         'tmux',
         tmuxArgs('list-sessions', '-F', '#{session_name}\t#{pane_current_path}'),
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: TMUX_TIMEOUT_MS },
       );
     } catch {
       return 0; // sin servidor tmux o sin sesiones: nada que rehidratar
@@ -543,7 +556,7 @@ class SessionManager {
       throw e;
     }
     this.sessions.set(id, session);
-    if (owner) {
+    if (owner && !attach) {
       let ok = false;
       try {
         ok = setSessionOwner(id, owner) === true;
@@ -604,7 +617,9 @@ class SessionManager {
   }
 
   remove(id) {
+    const session = this.sessions.get(id);
     this.sessions.delete(id);
+    if (session && !session.bare && !session.attachSpec) deleteSessionOwner(id);
   }
 }
 

@@ -33,7 +33,15 @@ function deviceNameByMac(devices) {
   return out;
 }
 
-export function createUnifiToolServer() {
+export function createUnifiToolServer({ owner, isHostOrAdmin = false } = {}) {
+  if (isHostOrAdmin !== true) {
+    return createSdkMcpServer({
+      name: 'unifi',
+      version: '1.0.0',
+      tools: [],
+    });
+  }
+
   const dispositivos = tool(
     'unifi_dispositivos',
     'Lista dispositivos UniFi de solo lectura con modelo, estado, firmware e IP.',

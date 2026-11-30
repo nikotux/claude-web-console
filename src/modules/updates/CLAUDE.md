@@ -306,3 +306,6 @@ commitear.
 ENDURECIMIENTO DE AUDITORÍA (2026-10-28): cada job guarda package.json y lock
 en `~/.cwc-data/updates-jobs/<startedAt>/`; el revert total restaura esa foto
 y mantiene heartbeat cada 30 s durante apt/npm, con git solo como fallback.
+ENDURECIMIENTO DE SALUD (2026-11-27): los aplicadores manuales y el runner se
+excluyen por proceso; el censo usa generación para no revivir caché invalidada,
+y audit/runners resuelven errores y data dir sin asumir el HOME del host.

@@ -14,6 +14,19 @@ import { pacman } from '../../ui/pacman.js';
 
 const API = '/api/interfono';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function requestJson(url) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  } catch {
+    throw new Error(t('system.interfono.networkError', 'error de red'));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || t('system.interfono.readError', 'No se pudo leer el Interfono.'));
+  }
+  return data;
+}
 const ago = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (s < 60) return t('system.interfono.agoSeconds', 'hace {n}s', { n: s });
@@ -50,6 +63,7 @@ export function mountInterfonoPanel(el, ctx) {
     <p class="if-hint">${isAdmin
       ? t('system.interfono.hint', 'Las sesiones de Claude se avisan y evitan pisarse solas. Acá lo ves y podés escribirles vos.')
       : t('system.interfono.hintOwn', 'Tus sesiones de Claude se avisan y evitan pisarse solas. Acá ves únicamente su actividad y podés escribirles vos.')}</p>
+    <p class="hp-empty" data-ref="status" role="status" hidden></p>
 
     <div class="if-send" data-ref="send">
       <select class="if-select" data-ref="to"></select>
@@ -91,8 +105,17 @@ export function mountInterfonoPanel(el, ctx) {
   for (const r of el.querySelectorAll('[data-ref]')) refs[r.dataset.ref] = r;
   let alive = true;
   let lastToHtml = null;
-  const obs = new MutationObserver(() => { if (!el.isConnected) { alive = false; obs.disconnect(); clearInterval(timer); } });
-  obs.observe(document.body, { childList: true, subtree: true });
+  let loadInFlight = false;
+  const observedParent = el.parentNode;
+  const obs = new MutationObserver(() => {
+    if (!el.isConnected || (observedParent && el.parentNode !== observedParent)) {
+      alive = false;
+      obs.disconnect();
+      clearInterval(timer);
+    }
+  });
+  if (observedParent) obs.observe(observedParent, { childList: true });
+  else obs.observe(document.body, { childList: true, subtree: true });
 
   function renderDir(dir) {
     refs['dir-n'].textContent = dir.length ? `(${dir.length})` : '(0)';
@@ -177,18 +200,27 @@ export function mountInterfonoPanel(el, ctx) {
   }
 
   async function load() {
+    if (loadInFlight) return;
+    loadInFlight = true;
     try {
       const [d, deliv] = await Promise.all([
-        (await fetch(API)).json(),
-        fetch(`${API}/deliveries?limit=100`).then((r) => r.json()).catch(() => ({ deliveries: [] })),
+        requestJson(API),
+        requestJson(`${API}/deliveries?limit=100`),
       ]);
       if (!alive) return;
+      refs.status.textContent = '';
+      refs.status.hidden = true;
       renderDir(d.directory || []);
       renderClaims(d.claims || []);
       renderMsgs(d.messages || []);
       renderDeliveries(deliv.deliveries || []);
-    } catch {
-      if (alive) refs.dir.innerHTML = `<div class="hp-empty">${t('system.interfono.readError', 'No se pudo leer el Interfono.')}</div>`;
+    } catch (error) {
+      if (alive) {
+        refs.status.textContent = `⚠ ${error?.message || t('system.interfono.readError', 'No se pudo leer el Interfono.')}`;
+        refs.status.hidden = false;
+      }
+    } finally {
+      loadInFlight = false;
     }
   }
 

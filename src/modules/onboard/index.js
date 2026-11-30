@@ -17,6 +17,7 @@ import {
   ensureUserSpace,
   hasCodexCreds,
   hasInfisicalCreds,
+  hostUser,
   readUserOauthToken,
 } from '../../core/user-space.js';
 import { generateInvite, listInvites, revokeInvite, validateInvite, peekInvite, lockInvite, consumeInvite } from '../../core/onboard-tokens.js';
@@ -65,7 +66,16 @@ export const publicRouter = express.Router();
 publicRouter.use(rateLimit);
 
 function userExists(username) {
-  return !!username && listUsers().some((user) => user.username === username);
+  return !!username && (username === hostUser() || listUsers().some((user) => user.username === username));
+}
+
+// Un lock por sí solo no prueba que la invitación haya creado al usuario: una
+// versión anterior podía atarlo a una cuenta preexistente. El comprobante se
+// persiste recién después de que createUser termina correctamente.
+function inviteOwnsUser(invite) {
+  if (!invite?.id || !invite.lockedTo || !userExists(invite.lockedTo)) return false;
+  const state = readProvisionState(invite.lockedTo);
+  return state?.user === invite.lockedTo && state?.inviteId === invite.id;
 }
 
 // Resuelve el usuario habilitado a ejecutar un paso del wizard. Acepta la
@@ -84,7 +94,7 @@ function stepUser(token) {
     };
   }
   if (v.valid) {
-    if (v.status === 'locked' && v.lockedTo) return { user: v.lockedTo };
+    if (v.status === 'locked' && inviteOwnsUser(v)) return { user: v.lockedTo };
     return { statusCode: 409, error: 'Registrate primero.' };
   }
   if (v.reason === 'ya usado') {
@@ -98,7 +108,7 @@ function stepUser(token) {
       };
     }
     if (p.found && p.status === 'consumed' && p.lockedTo) {
-      if (userExists(p.lockedTo)) return { user: p.lockedTo };
+      if (inviteOwnsUser(p)) return { user: p.lockedTo };
       return { statusCode: 409, error: 'Registrate primero.' };
     }
   }
@@ -122,29 +132,31 @@ publicRouter.post('/validate', async (req, res) => {
     }
     const lockedTo = meta.lockedTo || null;
     const status = meta.status || null;
-    const capability = await capabilityStatus(lockedTo);
+    const associatedUser = inviteOwnsUser(meta) ? lockedTo : null;
+    const capability = await capabilityStatus(associatedUser);
     const hasToken = capability.claude;
     const hasClaudeAccount = capability.account;
     const hasCodex = capability.codex;
     const hasInfisical = capability.infisical;
     const hasGithub = capability.github;
-    const hasTolkienMcp = !!(lockedTo && tolkienMcpStatus(lockedTo).registered);
-    const pending = await pendingFor(lockedTo);
+    const hasTolkienMcp = !!(associatedUser && tolkienMcpStatus(associatedUser).registered);
+    const pending = await pendingFor(associatedUser);
     const capabilities = [...CAPABILITIES]
       .sort((a, b) => a.order - b.order)
       .map((item) => ({
         id: item.id,
-        required: requiredFor(item, lockedTo),
+        required: requiredFor(item, associatedUser),
         labelEs: item.labelEs,
         complete: !!capability[item.id],
       }));
-    const resume = !!(lockedTo && status !== 'revoked' && userExists(lockedTo));
+    const resume = !!(associatedUser && status !== 'revoked');
+    const valid = v.valid && (status !== 'locked' || resume);
     res.json({
-      valid: v.valid,
+      valid,
       admin: meta.admin || false,
       sponsored: meta.sponsored || false,
       sponsor: meta.sponsor || null,
-      reason: v.reason || null,
+      reason: valid ? null : (v.reason || (status === 'locked' ? 'sin alta asociada' : null)),
       status,
       lockedTo,
       hasToken,
@@ -173,6 +185,7 @@ publicRouter.post('/register', (req, res) => {
   if (!v.valid) return res.status(403).json({ error: `Invitación ${v.reason || 'inválida'}.` });
   if (typeof username !== 'string' || !username.trim()) return res.status(400).json({ error: 'Falta el campo "username" en el body (letras, números, . _ - ; máx 32).' });
   if (!isValidUsername(username)) return res.status(400).json({ error: 'Usuario inválido: el campo "username" admite letras, números, . _ - ; máx 32.' });
+  if (userExists(username)) return res.status(409).json({ error: 'Ese usuario ya existe.' });
   // Reservar el token ANTES de crear el usuario (evita la carrera: dos
   // registros concurrentes con el mismo token no deben poder crear dos
   // usuarios y dejar uno huérfano sin invitación asociada). Reintentar con el
@@ -206,7 +219,7 @@ publicRouter.post('/register', (req, res) => {
   if (lang === 'es' || lang === 'en') {
     try { setUserLang(username, lang); } catch { /* best-effort: el default sigue siendo 'es' */ }
   }
-  provisionNewUser(username);
+  provisionNewUser(username, { inviteId: v.id });
   res.json({ ok: true, username });
 });
 
@@ -388,19 +401,13 @@ publicRouter.post('/smoke', async (req, res) => {
 // Recibe el código pegado por el usuario → lo deja en un archivo que el runner lee.
 publicRouter.post('/creds-code', (req, res) => {
   const { token, code } = req.body || {};
-  let v;
-  try {
-    v = validateInvite(token);
-  } catch (e) {
-    return res.status(500).json({ error: 'No se pudo validar la invitación: ' + (e.message || e) });
-  }
-  if (!v.valid) return res.status(403).json({ error: `Invitación ${v.reason || 'inválida'}.` });
-  if (v.status !== 'locked' || !v.lockedTo) return res.status(409).json({ error: 'Registrate primero.' });
+  const step = stepUser(token);
+  if (!step.user) return res.status(step.statusCode).json({ error: step.error });
   const clean = String(code || '').trim();
   if (!clean || clean.length > 4000) return res.status(400).json({ error: 'Código inválido.' });
   try {
     fs.mkdirSync(JOBS_DIR, { recursive: true });
-    fs.writeFileSync(path.join(JOBS_DIR, `${v.lockedTo}.code`), clean, { mode: 0o600 });
+    fs.writeFileSync(path.join(JOBS_DIR, `${step.user}.code`), clean, { mode: 0o600 });
   } catch (e) {
     return res.status(500).json({ error: 'No pude guardar el código: ' + e.message });
   }
@@ -675,7 +682,7 @@ publicRouter.post('/finish', async (req, res) => {
     return res.status(500).json({ error: 'No se pudo validar la invitación: ' + (e.message || e) });
   }
   if (!v.valid) return res.status(403).json({ error: `Invitación ${v.reason || 'inválida'}.` });
-  if (v.status !== 'locked' || !v.lockedTo) return res.status(409).json({ error: 'Registrate primero.' });
+  if (v.status !== 'locked' || !inviteOwnsUser(v)) return res.status(409).json({ error: 'Registrate primero.' });
   let blocking;
   try {
     blocking = await blockingFor(v.lockedTo);

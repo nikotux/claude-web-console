@@ -451,6 +451,19 @@ export function parseSynthesis(text) {
   };
 }
 
+// El auto-fix puede mencionar FIXOK/FIXNONE/FIXFAIL al razonar. Solo manda la
+// última línea de veredicto explícita; sin una, el resultado falla cerrado.
+export function parseFixVerdict(text) {
+  const line = String(text || '')
+    .split(/\r?\n/)
+    .map((value) => value.trim())
+    .filter((value) => /^(FIXOK|FIXNONE|FIXFAIL)(?:\s|$)/.test(value))
+    .at(-1);
+  if (!line) return { status: 'FIXFAIL', detail: 'sin confirmación del modelo' };
+  const match = line.match(/^(FIXOK|FIXNONE|FIXFAIL)(?:\s+(.*))?$/);
+  return { status: match[1], detail: String(match[2] || '').trim() };
+}
+
 export function readReview() {
   try { return JSON.parse(fss.readFileSync(REVIEW_FILE, 'utf8')); }
   catch { return { updatedAt: null, verdict: null, summary: null, findings: [], units: [], error: null }; }
@@ -459,7 +472,11 @@ export function readReview() {
 export function writeReview(data) {
   try {
     writeJsonAtomic(REVIEW_FILE, data);
-  } catch (err) { console.error('[health] no pude escribir review.json:', err?.message); }
+    return true;
+  } catch (err) {
+    console.error('[health] no pude escribir review.json:', err?.message);
+    return false;
+  }
 }
 
 // ===== Identidad de un hallazgo =====
@@ -515,11 +532,12 @@ export function recordSolved(f, summary) {
 // de "marcar resuelto" fuera del auto-fix runner — lo usan el runner mini
 // bin/cwc-health-resolve.js (lo corre el propio chat supervisado al terminar) y
 // el endpoint POST /finding-resolve (botón manual, red de seguridad). Devuelve el
-// hallazgo actualizado o null si ya no está en review.json (se re-analizó).
+// hallazgo actualizado, false si ya no está en review.json o null si no pudo
+// persistirse la marca.
 export function markFindingResolved(id, summary) {
   const st = readReview();
   const f = (st.findings || []).find((x) => findingId(x) === id);
-  if (!f) return null;
+  if (!f) return false;
   Object.assign(f, {
     fixStatus: 'resolved',
     fixSummary: String(summary || '').slice(0, 400),
@@ -527,7 +545,7 @@ export function markFindingResolved(id, summary) {
     fixError: null,
   });
   st.updatedAt = Date.now();
-  writeReview(st);
+  if (!writeReview(st)) return null;
   recordSolved(f, summary);
   return f;
 }
@@ -712,7 +730,11 @@ export function readProposals() {
 export function writeProposals(list) {
   try {
     writeJsonAtomic(PROPOSALS_FILE, list);
-  } catch (err) { console.error('[health] no pude escribir invariant-proposals:', err?.message); }
+    return true;
+  } catch (err) {
+    console.error('[health] no pude escribir invariant-proposals:', err?.message);
+    return false;
+  }
 }
 export function addProposal({ text, match, fromFinding }) {
   const t = String(text || '').trim();
@@ -800,7 +822,11 @@ export function fixToolAllowed(name, input, root) {
     // `node --check a.js\nsystemctl restart …`, `node --check $(...)` y
     // `` node --check `id` `` — el auto-fix LEE código no confiable (posible
     // prompt-injection) y esto derrotaba el guardrail entero de la regla 6.
-    return /^node\s+(--check|-c)\s+[^\s;&|$`()<>'"\\]+(\s*&&\s*node\s+(--check|-c)\s+[^\s;&|$`()<>'"\\]+)*$/.test(cmd);
+    const commands = cmd.split(/\s*&&\s*/);
+    return commands.length > 0 && commands.every((command) => {
+      const match = command.match(/^node\s+(?:--check|-c)\s+((?!-)[^\s;&|$`()<>'"\\]+\.(?:js|mjs|cjs))$/);
+      return !!match && pathInsideRoot(root, match[1]);
+    });
   }
   return false;
 }
@@ -831,9 +857,9 @@ export function fixQueryOptions({ cwd, allowed = fixToolAllowed, denyReason = FI
 // la tool `delegate_to_codex` a la allowlist; Bash sigue acotado a
 // `node --check` (misma verificación de siempre, tanto si la corrió Claude como
 // si el diff lo trajo Codex).
-export function fixToolAllowedTandem(name, input) {
+export function fixToolAllowedTandem(name, input, root) {
   if (['Read', 'Grep', 'Glob', 'TodoWrite', TANDEM_TOOL].includes(name)) return true;
-  if (name === 'Bash') return fixToolAllowed(name, input);
+  if (name === 'Bash') return fixToolAllowed(name, input, root);
   return false; // Edit/Write/MultiEdit/NotebookEdit quedan FUERA a propósito
 }
 

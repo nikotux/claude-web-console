@@ -21,6 +21,22 @@ import { launchResolveAll } from './health-resolve-all.js';
 
 const API = '/api/health';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function requestJson(url, options = {}) {
+  let res;
+  try {
+    res = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error(t('system.healthScan.networkError', 'No se pudo contactar al servidor.'));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || t('system.healthScan.requestError', 'La solicitud del escaneo falló.'));
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(t('system.healthScan.invalidResponse', 'El servidor devolvió una respuesta inválida.'));
+  }
+  return data;
+}
 const fmtDate = (ms) => {
   const d = new Date(ms);
   return `${d.toLocaleDateString('es', { day: '2-digit', month: 'short' })} · ${d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
@@ -73,8 +89,7 @@ export function openHealthScan(ctx, { isAdmin }) {
     });
     if (!ok) return;
     try {
-      const r = await fetch(`${API}/scan-all`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ full }) });
-      if (!r.ok) { const e = await r.json().catch(() => ({})); await dialog.alertDialog({ title: t('system.healthScan.shortTitle', 'Escaneo'), message: e.error || t('system.healthScan.launchFailed', 'No se pudo lanzar.') }); return; }
+      await requestJson(`${API}/scan-all`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ full }) });
       poll();
     } catch (e) { await dialog.alertDialog({ title: t('system.healthScan.shortTitle', 'Escaneo'), message: String(e.message || e) }); }
   }
@@ -88,10 +103,8 @@ export function openHealthScan(ctx, { isAdmin }) {
     if (!ok) return;
     btn.disabled = true; btn.textContent = t('system.healthScan.ellipsis', '…');
     try {
-      const r = await fetch(`${API}/scan-pad-bug`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ finding }) });
-      const j = await r.json();
-      if (r.ok) { btn.textContent = `✓ ${j.ref || t('system.healthScan.created', 'creado')}`; btn.classList.add('hs-created'); }
-      else { btn.disabled = false; btn.textContent = t('system.healthScan.createBug', 'Crear BUG'); await dialog.alertDialog({ title: t('system.healthScan.padTitle', 'Pad'), message: j.error || t('system.healthScan.genericError', 'Error') }); }
+      const j = await requestJson(`${API}/scan-pad-bug`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ finding }) });
+      btn.textContent = `✓ ${j.ref || t('system.healthScan.created', 'creado')}`; btn.classList.add('hs-created');
     } catch (e) { btn.disabled = false; btn.textContent = t('system.healthScan.createBug', 'Crear BUG'); await dialog.alertDialog({ title: t('system.healthScan.padTitle', 'Pad'), message: String(e.message || e) }); }
   }
 
@@ -228,12 +241,12 @@ export function openHealthScan(ctx, { isAdmin }) {
 
   async function poll() {
     try {
-      const d = await (await fetch(`${API}/scan-all`)).json();
+      const d = await requestJson(`${API}/scan-all`);
       if (!alive) return;
       last = d; renderTop();
       if (d.running) pollTimer = setTimeout(poll, 3000);
-    } catch {
-      if (alive) { top.innerHTML = `<p class="hp-empty">${t('system.healthScan.readError', 'No se pudo leer el estado del escaneo.')}</p>`; }
+    } catch (error) {
+      if (alive) { top.innerHTML = `<p class="hp-empty">${esc(error?.message || t('system.healthScan.readError', 'No se pudo leer el estado del escaneo.'))}</p>`; }
     }
   }
 

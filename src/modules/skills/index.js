@@ -65,6 +65,7 @@ function readSkillDir({ world, label, dir, scope }, home) {
     try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
     const fm = parseFrontmatter(raw);
     const padMatch = raw.match(PAD_REF_RE);
+    const relativePath = path.relative(home, file);
     const allowedTools = Array.isArray(fm['allowed-tools'])
       ? fm['allowed-tools']
       : (fm['allowed-tools'] ? [fm['allowed-tools']] : []);
@@ -78,7 +79,9 @@ function readSkillDir({ world, label, dir, scope }, home) {
       description: fm.description || '',
       argumentHint: fm['argument-hint'] || '',
       allowedTools,
-      path: '~/' + path.relative(home, file),
+      path: relativePath.startsWith('..') || path.isAbsolute(relativePath)
+        ? file
+        : `~/${relativePath}`,
       padRef: padMatch ? padMatch[1] : null,
       pad: null, // se completa abajo si hay match
     });

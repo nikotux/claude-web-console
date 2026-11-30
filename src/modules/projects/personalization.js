@@ -2,6 +2,7 @@
 // panel de personalización (SP8, PLAN-594). Scope `me`: el userId SIEMPRE se
 // deriva de principalOf(req) (nunca de input del cliente) → cero traversal.
 // Se monta sobre el router de `projects` (ver index.js). Contrato: DOC-677.
+import fs from 'node:fs';
 import { principalOf } from '../../core/auth.js';
 import { loadInstance, saveInstance } from '../../core/instance-config.js';
 import { systemScopeFor } from '../../core/system-scope.js';
@@ -13,8 +14,11 @@ import {
   listSectionsOfFile, readSectionOfFile, writeSectionOfFile, readTextFile, hashOf,
 } from './memory.js';
 import {
-  analyzeJobId, readAnalyzeJob, writeAnalyzeJob, spawnAnalyzeRunner, jobResult, isFreshRunning,
+  analyzeDirFor, analyzeJobId, readAnalyzeJob, writeAnalyzeJob, spawnAnalyzeRunner, jobResult, isFreshRunning,
 } from './analyze-shared.js';
+
+const MAX_ANALYZE_SIZE = 100 * 1024;
+const MAX_RUNNING_ANALYSES = 3;
 
 // PLAN-2117: el token maestro/admin ES el host; sin principal no es nadie.
 export function uidForPrincipal(principal) {
@@ -35,7 +39,21 @@ export function uidOf(req) {
 }
 
 const statusFor = (e, fallback) => e.statusCode || fallback;
-const messageFor = (e, fallback) => (e.statusCode ? 'No autorizado.' : fallback);
+const messageFor = (e, fallback) => (
+  e.statusCode === 401 || e.statusCode === 403 ? 'No autorizado.' : (e.message || fallback)
+);
+
+// Los jobs stale ya no representan runners activos y no consumen el cupo.
+function countFreshAnalyzeJobs(owner) {
+  let files;
+  try { files = fs.readdirSync(analyzeDirFor(owner)); }
+  catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+  return files.reduce((total, file) => {
+    if (!/^[0-9a-f]{24}\.json$/.test(file)) return total;
+    const job = readAnalyzeJob(file.slice(0, -5), owner);
+    return total + (isFreshRunning(job, owner) ? 1 : 0);
+  }, 0);
+}
 
 export function pickIdentity(body) {
   const nested = body?.identity;
@@ -119,10 +137,16 @@ export function mountPersonalization(r) {
         return res.status(409).json({ error: 'El contenido cambió desde que abriste esta sección. Recargá y reintentá.' });
       }
       const after = String(req.body?.content ?? '');
+      if (Buffer.byteLength(after) > MAX_ANALYZE_SIZE) {
+        return res.status(400).json({ error: 'El contenido supera el máximo de 100 KB.' });
+      }
       const id = analyzeJobId('me-global', req.params.i, sec.hash, after, owner);
       const job = readAnalyzeJob(id, owner);
       if (job && (isFreshRunning(job, owner) || job.status === 'done')) {
         return res.json({ ok: true, id, ...jobResult(job, owner) });
+      }
+      if (countFreshAnalyzeJobs(owner) >= MAX_RUNNING_ANALYSES) {
+        return res.status(429).json({ error: 'Ya hay 3 análisis en curso. Esperá a que termine uno.' });
       }
       const pending = {
         status: 'running', key: 'me-global', section: String(req.params.i),

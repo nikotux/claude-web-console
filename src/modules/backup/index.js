@@ -13,7 +13,7 @@
 // HTTP (solo administradores):
 //   GET  /api/backup/list             -> { backups, padBackups, keepPerSet }
 //   POST /api/backup/create           -> { ok, backup, pad }
-//   POST /api/backup/restore {id}     -> { ok, restarting: true }
+//   POST /api/backup/restore {id}     -> { ok, restarting: true, preRestoreBackup, replacedSensitive }
 //   POST /api/backup/delete  {id}     -> { ok }
 //
 // BACKUP DEL PAD LOCAL (2026-07-12, ROAD-257 Fase B): cada POST /create además
@@ -79,7 +79,7 @@ const PROJECT_DIR = path.resolve(__dirname, '..', '..', '..');
 // Excepción deliberada al estado per-user: backup es admin/host-only y guarda
 // copias completas de la instancia, no datos de un inquilino lógico.
 const BACKUP_DIR = path.join(os.homedir(), '.cwc-backups');
-const NAME_RE = /^cwc-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.tar\.gz$/;
+const NAME_RE = /^cwc-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-pre-restore)?\.tar\.gz$/;
 const PAD_NAME_RE = /^pad-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.db$/;
 
 // Son cupos separados porque el código y la base del Pad tienen tamaños y
@@ -141,7 +141,8 @@ function abnormalExec(err, cmd, timeoutMs) {
 function git(args, opts = {}) {
   const timeout = opts.timeout || 30000;
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', PROJECT_DIR, ...args], { timeout }, (err, out, stderr) => {
+    const execOpts = opts.maxBuffer ? { timeout, maxBuffer: opts.maxBuffer } : { timeout };
+    execFile('git', ['-C', PROJECT_DIR, ...args], execOpts, (err, out, stderr) => {
       const bad = abnormalExec(err, `git ${args[0] || ''}`, timeout);
       if (bad) return reject(bad);
       resolve({ code: err ? err.code : 0, out: (out || '').trim(), stderr: (stderr || '').trim() });
@@ -149,6 +150,29 @@ function git(args, opts = {}) {
   });
 }
 const lines = (s) => (s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+
+// Si /push falla después de stagear, preserva lo que el usuario ya tenía en
+// el index y saca únicamente los paths agregados por este handler.
+async function rollbackPushStaging(stagedBefore) {
+  try {
+    const current = await git(['diff', '--cached', '--name-only']);
+    if (current.code !== 0) return { ok: false, error: current.stderr || current.out || 'git diff --cached falló' };
+    const previous = new Set(stagedBefore);
+    const added = lines(current.out).filter((f) => !previous.has(f));
+    if (!added.length) return { ok: true };
+    const reset = await git(['reset', '-q', '--', ...added]);
+    if (reset.code !== 0) return { ok: false, error: reset.stderr || reset.out || 'git reset falló' };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+async function failPushAfterStaging(res, error, stagedBefore) {
+  const rollback = await rollbackPushStaging(stagedBefore);
+  const suffix = rollback.ok ? '' : ` No se pudo revertir el index: ${rollback.error}`;
+  return res.status(500).json({ error: `${error}${suffix}` });
+}
 
 async function personalUrl() {
   const r = await git(['remote', 'get-url', REMOTE]);
@@ -418,12 +442,29 @@ function stamp() {
 function tar(args) {
   const timeout = 120000;
   return new Promise((resolve, reject) => {
-    execFile('tar', args, { timeout }, (err, _out, stderr) => {
+    execFile('tar', args, { timeout }, (err, out, stderr) => {
       const bad = abnormalExec(err, `tar ${args[0] || ''}`, timeout);
       if (bad) return reject(bad);
-      resolve({ code: err ? err.code : 0, stderr: (stderr || '').trim() });
+      resolve({ code: err ? err.code : 0, out: (out || '').trim(), stderr: (stderr || '').trim() });
     });
   });
+}
+
+// Fuente única para el tar del proyecto: la usan tanto /create como el
+// resguardo automático previo a /restore.
+async function createProjectBackup(suffix = '') {
+  ensureDir();
+  const id = `cwc-backup-${stamp()}${suffix ? `-${suffix}` : ''}.tar.gz`;
+  const out = path.join(BACKUP_DIR, id);
+  try {
+    const t = await tar(['-czf', out, '--exclude=./node_modules', '-C', PROJECT_DIR, '.']);
+    if (t.code !== 0) throw new Error(t.stderr || 'tar error');
+    const st = fs.statSync(out);
+    return { id, date: st.mtimeMs, size: st.size };
+  } catch (e) {
+    try { fs.rmSync(out, { force: true }); } catch { /* noop */ }
+    throw e;
+  }
 }
 
 // Backup del Pad LOCAL self-hosted (2026-07-12, ROAD-257 Fase B): hasta ahora
@@ -496,15 +537,7 @@ export default {
       if (busy) return res.status(409).json({ error: 'Ya hay una operación en curso.' });
       busy = true;
       try {
-        ensureDir();
-        const id = `cwc-backup-${stamp()}.tar.gz`;
-        const out = path.join(BACKUP_DIR, id);
-        const t = await tar(['-czf', out, '--exclude=./node_modules', '-C', PROJECT_DIR, '.']);
-        if (t.code !== 0) {
-          try { fs.rmSync(out, { force: true }); } catch { /* noop */ }
-          return res.status(500).json({ error: `Falló el backup: ${t.stderr || 'tar error'}` });
-        }
-        const st = fs.statSync(out);
+        const backup = await createProjectBackup();
         const pad = await padDbBackup(); // best-effort, ver ROAD-257 Fase B
         const pruning = {
           project: pruneBackupSet('proyecto', NAME_RE),
@@ -512,7 +545,7 @@ export default {
             ? pruneBackupSet('Pad', PAD_NAME_RE, { sidecars: ['-shm', '-wal'] })
             : null,
         };
-        res.json({ ok: true, backup: { id, date: st.mtimeMs, size: st.size }, pad, pruning });
+        res.json({ ok: true, backup, pad, pruning });
       } catch (e) {
         res.status(500).json({ error: `Falló el backup: ${e?.message || e}` });
       } finally {
@@ -527,17 +560,29 @@ export default {
       if (!fs.existsSync(file)) return res.status(404).json({ error: 'Ese backup no existe.' });
       if (busy) return res.status(409).json({ error: 'Ya hay una operación en curso.' });
       busy = true;
+      let preRestoreBackup = null;
       try {
         const validation = await tar(['-tzf', file]);
         if (validation.code !== 0) {
           return res.status(400).json({ error: `El backup está corrupto o no es un tar.gz válido: ${validation.stderr || 'tar error'}` });
         }
+        const archiveEntries = new Set(lines(validation.out).map((entry) => entry.replace(/^\.\//, '').replace(/\/$/, '')));
+        const replacedSensitive = ['.env', 'users.json', 'sessions.json'].filter((name) => archiveEntries.has(name));
+        try {
+          preRestoreBackup = await createProjectBackup('pre-restore');
+        } catch (e) {
+          return res.status(500).json({ error: `No se pudo crear el backup previo; restauración abortada: ${e?.message || e}` });
+        }
         const t = await tar(['-xzf', file, '-C', PROJECT_DIR]);
-        if (t.code !== 0) return res.status(500).json({ error: `Falló la restauración: ${t.stderr || 'tar error'}` });
-        res.json({ ok: true, restarting: true });
+        if (t.code !== 0) {
+          return res.status(500).json({ error: `Falló la restauración: ${t.stderr || 'tar error'}. Backup previo: ${preRestoreBackup.id}` });
+        }
+        pruneBackupSet('proyecto', NAME_RE);
+        res.json({ ok: true, restarting: true, preRestoreBackup: preRestoreBackup.id, replacedSensitive });
         scheduleRestart(); // el server se reinicia para cargar lo restaurado
       } catch (e) {
-        res.status(500).json({ error: `Falló la restauración: ${e?.message || e}` });
+        const prior = preRestoreBackup ? ` Backup previo: ${preRestoreBackup.id}` : '';
+        res.status(500).json({ error: `Falló la restauración: ${e?.message || e}.${prior}` });
       } finally {
         busy = false;
       }
@@ -546,6 +591,7 @@ export default {
     r.post('/delete', (req, res) => {
       const { id } = req.body || {};
       if (!NAME_RE.test(id || '')) return res.status(400).json({ error: 'Backup inválido.' });
+      if (busy) return res.status(409).json({ error: 'Ya hay una operación en curso.' });
       try {
         fs.rmSync(path.join(BACKUP_DIR, id), { force: true });
         res.json({ ok: true });
@@ -601,6 +647,7 @@ export default {
       try { requesterSdkEnv(requester); }
       catch (e) { return res.status(e?.conflict ? 409 : 500).json({ error: `No se pudo lanzar la generación: ${e?.message || e}` }); }
       busy = true;
+      let stagedBefore = null;
       try {
         const g = await securityGuards();
         if (!g.ok) return res.status(g.needsSetup ? 428 : 403).json({ error: g.error, needsSetup: !!g.needsSetup });
@@ -616,9 +663,14 @@ export default {
         if (blockedSecrets.length) {
           return res.status(403).json({ error: `Secreto(s) en la selección: ${blockedSecrets.join(', ')}. Push BLOQUEADO.` });
         }
+        const stagedBeforeResult = await git(['diff', '--cached', '--name-only']);
+        if (stagedBeforeResult.code !== 0) {
+          return res.status(500).json({ error: `No se pudo leer el index antes del push: ${stagedBeforeResult.stderr || stagedBeforeResult.out}` });
+        }
+        stagedBefore = lines(stagedBeforeResult.out);
         for (const f of includable) {
           const a = await git(['add', '--', f]);
-          if (a.code !== 0) return res.status(500).json({ error: `No se pudo agregar "${f}": ${a.stderr || a.out}` });
+          if (a.code !== 0) return await failPushAfterStaging(res, `No se pudo agregar "${f}": ${a.stderr || a.out}`, stagedBefore);
         }
         const untrackedSkipped = untrackedNow.filter((f) => !includable.includes(f));
 
@@ -632,7 +684,7 @@ export default {
         // Un fallo real (index.lock, permisos o disco lleno) antes se ocultaba
         // como "no hay nada que commitear", dejando un git roto en silencio.
         const addU = await git(['add', '-u']);
-        if (addU.code !== 0) return res.status(500).json({ error: `No se pudieron agregar los cambios trackeados (git add -u): ${addU.stderr || addU.out}` });
+        if (addU.code !== 0) return await failPushAfterStaging(res, `No se pudieron agregar los cambios trackeados (git add -u): ${addU.stderr || addU.out}`, stagedBefore);
         let staged = lines((await git(['diff', '--cached', '--name-only'])).out);
 
         // Changelog EN INGLÉS en README.md: commits locales hechos pero aún
@@ -661,7 +713,7 @@ export default {
         }
         if (changelogUpdated) {
           const addReadme = await git(['add', 'README.md']);
-          if (addReadme.code !== 0) return res.status(500).json({ error: `No se pudo agregar README.md (changelog): ${addReadme.stderr || addReadme.out}` });
+          if (addReadme.code !== 0) return await failPushAfterStaging(res, `No se pudo agregar README.md (changelog): ${addReadme.stderr || addReadme.out}`, stagedBefore);
           staged = lines((await git(['diff', '--cached', '--name-only'])).out);
         }
 
@@ -671,14 +723,14 @@ export default {
         if (staged.length) {
           committedSubject = `cwc backup ${stamp()}`;
           const c = await git(['commit', '-m', committedSubject]);
-          if (c.code !== 0) return res.status(500).json({ error: `No se pudo commitear: ${c.stderr || c.out}` });
+          if (c.code !== 0) return await failPushAfterStaging(res, `No se pudo commitear: ${c.stderr || c.out}`, stagedBefore);
           committed = (await git(['rev-parse', '--short', 'HEAD'])).out;
           committedFull = (await git(['rev-parse', 'HEAD'])).out;
         }
 
         // Push EXCLUSIVAMENTE al remote personal, rama actual. Nunca --all/--force.
         const p = await git(['push', REMOTE, `HEAD:${branch}`], { timeout: 120000 });
-        if (p.code !== 0) return res.status(500).json({ error: `Falló el push: ${p.stderr || p.out || 'error de git'}` });
+        if (p.code !== 0) return await failPushAfterStaging(res, `Falló el push: ${p.stderr || p.out || 'error de git'}`, stagedBefore);
 
         // Novedades se genera fire-and-forget DESPUÉS del push exitoso. Un
         // fallo al escribir/spawnear este job jamás convierte el push en error.
@@ -729,6 +781,7 @@ export default {
       } catch (e) {
         // Rechazo de git()/ghCmd() (timeout/señal/binario ausente): el motivo
         // real llega al usuario en vez de un genérico indistinguible.
+        if (stagedBefore) return await failPushAfterStaging(res, `Falló el push: ${e?.message || e}`, stagedBefore);
         res.status(500).json({ error: `Falló el push: ${e?.message || e}` });
       } finally {
         busy = false;
@@ -757,16 +810,17 @@ export default {
           return res.status(409).json({ error: 'No hay cambios para describir.' });
         }
 
-        // Diff para el prompt: tope de 30k chars (sonnet no necesita más). Un
-        // diff gigante puede reventar el maxBuffer default de execFile — en
-        // ese caso se cae al resumen --stat (la lista de archivos ya viaja).
-        let diff = '';
-        try { diff = (await git(['diff', 'HEAD'])).out.slice(0, 30000); }
-        catch { try { diff = (await git(['diff', 'HEAD', '--stat'])).out.slice(0, 30000); } catch { /* sin diff */ } }
+        // La identidad usa el diff COMPLETO; solo el texto que viaja al prompt
+        // se recorta a 30k chars.
+        const diffResult = await git(['diff', 'HEAD'], { maxBuffer: 64 * 1024 * 1024 });
+        if (diffResult.code !== 0) throw new Error(diffResult.stderr || diffResult.out || 'git diff HEAD falló');
+        const fullDiff = diffResult.out;
+        const diffSha1 = crypto.createHash('sha1').update(fullDiff).digest('hex');
+        const diff = fullDiff.slice(0, 30000);
 
         // Identidad determinística por estado del árbol: doble click o retry
         // apuntan al MISMO job (sin runner duplicado); si ya terminó, se reusa.
-        const id = commitMsgJobId(`${files.join('|')}::${includable.join('|')}::${diff}`);
+        const id = commitMsgJobId(`${files.join('|')}::${includable.join('|')}::${diffSha1}`);
         const existing = readCommitMsgJob(id);
         if (existing && (isFreshRunning(existing) || existing.status === 'done')) {
           return res.json({ ok: true, id, reused: true });

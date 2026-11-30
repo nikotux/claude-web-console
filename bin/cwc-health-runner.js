@@ -106,6 +106,7 @@ async function main() {
     units: units.map((u) => ({ name: u.name, label: u.label, status: 'pending', findings: 0 })),
     findings: [],
     verdict: null,
+    verdictOmitted: false,
     summary: null,
     error: null,
   };
@@ -196,7 +197,11 @@ async function main() {
   try {
     const text = await readOnlyRun(synthesisPrompt(state.findings, padCtx), 'sonnet', SYNTH_TIMEOUT_MS, 1);
     const synth = parseSynthesis(text);
-    if (synth) { state.verdict = synth.verdict; state.summary = synth.summary; }
+    if (synth) {
+      state.verdict = synth.verdict;
+      state.verdictOmitted = synth.verdictOmitted;
+      state.summary = synth.summary;
+    }
     else { state.verdict = state.findings.length ? 'atencion' : 'ok'; state.summary = 'No se pudo sintetizar; ver hallazgos.'; }
   } catch (err) {
     const sev = new Set(state.findings.map((f) => f.severity));

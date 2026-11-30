@@ -316,10 +316,11 @@ function buildCensus(scope) {
       const reason = missingReason(s);
       return reason ? { name: s.name, reason } : null;
     }).filter(Boolean);
+    const relativeCwd = path.relative(scope.home, cwd);
     worlds.push({
       world: w.world,
       label: w.label,
-      cwd: '~/' + path.relative(scope.home, cwd),
+      cwd: relativeCwd.startsWith('..') || path.isAbsolute(relativeCwd) ? path.resolve(cwd) : `~/${relativeCwd}`,
       servers,
       hasWarnings: conflicts.length > 0,
       conflicts,
@@ -439,8 +440,13 @@ export default {
         }, 500);
         return;
       }
-      execFile('systemctl', ['--user', 'restart', unit], { timeout: 30_000 }, () => {});
-      res.json({ ok: true, unit });
+      execFile('systemctl', ['--user', 'restart', unit], { timeout: 30_000 }, (err, _stdout, stderr) => {
+        if (err) {
+          const error = String(stderr || '').trim() || String(err.message || 'falló el reinicio');
+          return res.status(500).json({ error, unit });
+        }
+        res.json({ ok: true, unit });
+      });
     });
 
     // Estado puntual para confirmar que una unidad permitida volvió a levantar.

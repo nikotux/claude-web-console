@@ -29,8 +29,8 @@ async function assess(name, from, to, changelog) {
       maxTurns: ANALYZE_MAX_TURNS,
       permissionMode: 'default',
       settingSources: [],
-      hooks: { PreToolUse: [{ hooks: [async (input) => (analyzeToolAllowed(input.tool_name) ? {} : denyHook)] }] },
-      canUseTool: async (n, input) => (analyzeToolAllowed(n) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: denyMsg }),
+      hooks: { PreToolUse: [{ hooks: [async (input) => (analyzeToolAllowed(input.tool_name, input.tool_input) ? {} : denyHook)] }] },
+      canUseTool: async (n, input) => (analyzeToolAllowed(n, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: denyMsg }),
     },
   });
   let timer = null;

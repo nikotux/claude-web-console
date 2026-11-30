@@ -45,6 +45,8 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 h — esto cambia lento; no hace f
 let mem = null;
 let memAt = 0;
 let inFlight = null;
+let censusGeneration = 0;
+let updateMutationBusy = false;
 
 function readPersisted() {
   try { return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { return null; }
@@ -55,12 +57,14 @@ function readPersisted() {
 // mostrando la versión anterior). invalidate() tira ambas capas para que la
 // próxima lectura re-corra npm outdated de verdad.
 function invalidate() {
+  censusGeneration += 1;
   mem = null;
   memAt = 0;
   try { fs.rmSync(CACHE_FILE, { force: true }); } catch { /* best-effort */ }
 }
 
 async function census({ fresh }) {
+  const generation = censusGeneration;
   if (!fresh && mem && Date.now() - memAt < CACHE_TTL_MS) return mem;
   if (!fresh) {
     // Sin caché en memoria (reinicio del server) → servir el último snapshot en
@@ -68,16 +72,24 @@ async function census({ fresh }) {
     const disk = readPersisted();
     if (disk && !isCensusStale(disk) && Date.now() - (disk.generatedAt || 0) < CACHE_TTL_MS) { mem = disk; memAt = disk.generatedAt; return disk; }
   }
-  if (inFlight) return inFlight; // dedup de censos concurrentes
-  inFlight = buildUpdatesCensus();
-  try {
-    mem = await inFlight;
-    memAt = Date.now();
-    try { writeJsonAtomic(CACHE_FILE, mem); } catch { /* best-effort */ }
-    return mem;
-  } finally {
-    inFlight = null;
-  }
+  // Solo deduplica trabajo iniciado después de la última invalidación. Un
+  // censo viejo puede terminar, pero no vuelve a poblar memoria ni disco.
+  if (inFlight?.generation === generation) return inFlight.promise;
+  const flight = { generation, promise: null };
+  flight.promise = buildUpdatesCensus()
+    .then((result) => {
+      if (censusGeneration === generation) {
+        mem = result;
+        memAt = Date.now();
+        try { writeJsonAtomic(CACHE_FILE, result); } catch { /* best-effort */ }
+      }
+      return result;
+    })
+    .finally(() => {
+      if (inFlight === flight) inFlight = null;
+    });
+  inFlight = flight;
+  return flight.promise;
 }
 
 // Whitelist de aplicado npm: SOLO un paquete declarado en package.json, con una
@@ -94,10 +106,24 @@ function npmUpdatable(name, pkg = readPackageJson()) {
 }
 
 function rejectWhileUpdateRuns(res) {
+  if (updateMutationBusy) {
+    res.status(409).json({ error: 'Ya hay una actualización en curso' });
+    return true;
+  }
   const job = readJob();
   if (!isRunning(job)) return false;
-  res.status(409).json({ error: 'hay una actualización orquestada en curso', job: effectiveStatus(job) });
+  res.status(409).json({ error: 'Ya hay una actualización en curso', job: effectiveStatus(job) });
   return true;
+}
+
+function beginUpdateMutation(res) {
+  if (rejectWhileUpdateRuns(res)) return false;
+  updateMutationBusy = true;
+  return true;
+}
+
+function endUpdateMutation() {
+  updateMutationBusy = false;
 }
 
 export default {
@@ -123,13 +149,13 @@ export default {
     // corre node --check; si la sintaxis falla, avisa (el usuario revierte).
     router.post('/updates/npm', async (req, res) => {
       if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-      if (rejectWhileUpdateRuns(res)) return;
       const { pkg, version } = req.body || {};
       const name = String(pkg || '').trim();
       const ver = String(version || '').trim();
       if (!PKG_NAME_RE.test(name)) return res.status(400).json({ error: 'nombre de paquete inválido' });
       if (!VERSION_RE.test(ver)) return res.status(400).json({ error: 'versión inválida' });
       if (!npmUpdatable(name)) return res.status(400).json({ error: 'paquete no actualizable desde acá (no declarado o vigilado)' });
+      if (!beginUpdateMutation(res)) return;
       try {
         const inst = await applyNpm(name, ver);
         if (!inst.ok) return res.status(500).json({ error: inst.detail || 'npm install falló' });
@@ -145,19 +171,23 @@ export default {
         });
       } catch (e) {
         res.status(500).json({ error: String(e.message || e).slice(0, 400) });
+      } finally {
+        endUpdateMutation();
       }
     });
 
     // Actualizar el Claude Code CLI con su propio updater (admin).
     router.post('/updates/claude-cli', async (req, res) => {
       if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-      if (rejectWhileUpdateRuns(res)) return;
+      if (!beginUpdateMutation(res)) return;
       try {
         const r = await run('claude', ['update'], { timeout: 180_000 });
         invalidate();
         res.json({ ok: r.ok, output: (r.stdout || r.stderr || '').trim().slice(0, 600) });
       } catch (e) {
         res.status(500).json({ error: String(e.message || e).slice(0, 400) });
+      } finally {
+        endUpdateMutation();
       }
     });
 
@@ -191,8 +221,6 @@ export default {
     // →reiniciar→reanudar; sobrevive el reinicio que él mismo dispara.
     router.post('/updates/run', (req, res) => {
       if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-      const existing = readJob();
-      if (isRunning(existing)) return res.status(409).json({ error: 'ya hay una actualización en curso', job: effectiveStatus(existing) });
       // Alcance: apt incluido por decisión (PLAN-779). El body puede forzar
       // {apt:false} para el modo "solo app" a futuro.
       const requestedApt = req.body?.scope?.apt;
@@ -206,6 +234,7 @@ export default {
       }
       const packageJson = readPackageJson();
       const includeMajors = (requestedMajors || []).map(String).filter((n) => PKG_NAME_RE.test(n) && npmUpdatable(n, packageJson));
+      if (!beginUpdateMutation(res)) return;
       const job = { running: true, phase: 'queued', scope, includeMajors, startedAt: Date.now(), heartbeat: Date.now(), steps: [], plan: null, log: [], error: null };
       try {
         const queuedJob = { ...job, npmBackupDir: backupNpmState(job) };
@@ -215,6 +244,8 @@ export default {
       } catch (e) {
         try { writeJob({ ...job, running: false, phase: 'error', error: 'No se pudo iniciar el runner.' }); } catch { /* conservar respuesta JSON */ }
         res.status(500).json({ error: String(e.message || e).slice(0, 300) });
+      } finally {
+        endUpdateMutation();
       }
     });
 
@@ -251,7 +282,7 @@ export default {
     // Reversible con git. Corre node --check después.
     router.post('/updates/audit-fix', async (req, res) => {
       if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-      if (rejectWhileUpdateRuns(res)) return;
+      if (!beginUpdateMutation(res)) return;
       try {
         const r = await applyAuditFix();
         invalidate();
@@ -259,6 +290,8 @@ export default {
         res.json({ ok: r.ok, detail: r.detail, syntax, revertHint: 'git checkout -- package.json package-lock.json && npm install' });
       } catch (e) {
         res.status(500).json({ error: String(e.message || e).slice(0, 300) });
+      } finally {
+        endUpdateMutation();
       }
     });
 

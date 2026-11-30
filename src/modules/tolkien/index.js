@@ -41,7 +41,7 @@ import { ensureLocalUsers, resolveTolkienLoginEmail } from './local-users.js';
 import {
   listEnvs, getEnv, getEnvByChat, saveEnv, patchEnv, envIdForChat, dbNameFor, allocatePort, atCap, isEnvAlive, MAX_ENVS, PORT_RANGE,
 } from './env-store.js';
-import { teardownEnv, reattachEnvs, spawnEnvProvision, unitActive } from './env-shared.js';
+import { ENV_CONTEXT_LINKS, teardownEnv, reattachEnvs, spawnEnvProvision, unitActive } from './env-shared.js';
 import {
   spawnTemplateBuild, readTemplateJob, writeTemplateJob, templateStatus, isTemplateBuilding,
 } from './template-shared.js';
@@ -171,11 +171,12 @@ function maybeStartPostpull(cwd, moved, popConflict = false) {
         startedAt: Date.now(),
         finishedAt: null,
       });
-      spawnPostpullRunner();
-      postBuild.started = true;
+      postBuild.started = spawnPostpullRunner();
+      if (!postBuild.started) postBuild.error = 'No se pudo iniciar el runner post-pull.';
     }
   } catch (err) {
     console.error('[tolkien] No se pudo iniciar el post-pull:', err?.message || err);
+    postBuild.error = String(err?.message || err);
   }
   return postBuild;
 }
@@ -327,19 +328,35 @@ function releaseRepo(key) {
 // invocarla con la autoridad del aprobador sin volver a entrar por HTTP.
 export function opRefreshData() {
   let templateBuild = false;
+  let templateError;
   try {
     if (!isTemplateBuilding(readTemplateJob())) {
       writeTemplateJob({ running: true, result: null, error: null, startedAt: Date.now(), finishedAt: null });
-      spawnTemplateBuild();
-      templateBuild = true;
+      templateBuild = spawnTemplateBuild();
+      if (!templateBuild) templateError = 'No se pudo iniciar el runner de build de plantilla.';
     }
   } catch (err) {
     console.error('[tolkien] No se pudo iniciar el build de plantilla:', err.message || err);
+    templateError = String(err?.message || err);
   }
-  if (isRefreshRunning(readRefreshJob())) return { status: 200, body: { started: false, running: true, templateBuild } };
+  if (isRefreshRunning(readRefreshJob())) {
+    return { status: 200, body: { started: false, running: true, templateBuild, ...(templateError ? { templateError } : {}) } };
+  }
   writeRefreshJob({ running: true, result: null, error: null, startedAt: Date.now(), finishedAt: null });
-  spawnRefreshRunner();
-  return { status: 200, body: { started: true, running: true, templateBuild } };
+  const started = spawnRefreshRunner();
+  if (!started) {
+    return {
+      status: 500,
+      body: {
+        started: false,
+        running: false,
+        templateBuild,
+        ...(templateError ? { templateError } : {}),
+        error: 'No se pudo iniciar el runner de refresh.',
+      },
+    };
+  }
+  return { status: 200, body: { started: true, running: true, templateBuild, ...(templateError ? { templateError } : {}) } };
 }
 
 export function opProvisionEnv({ chatId, base, packageRef }) {
@@ -377,13 +394,20 @@ export function opProvisionEnv({ chatId, base, packageRef }) {
     updatedAt: Date.now(),
     heartbeatAt: Date.now(),
   });
+  let started = false;
   try {
-    spawnEnvProvision(id);
+    started = spawnEnvProvision(id);
   } catch (err) {
-    patchEnv(id, { status: 'error', error: String(err?.message || err).slice(0, 500) });
-    throw err;
+    const error = String(err?.message || err).slice(0, 500);
+    patchEnv(id, { status: 'error', error });
+    return { status: 500, body: { id, status: 'error', started: false, error } };
   }
-  return { status: 200, body: { id, status: 'provisioning', port } };
+  if (!started) {
+    const error = 'No se pudo iniciar el runner de entorno.';
+    patchEnv(id, { status: 'error', error });
+    return { status: 500, body: { id, status: 'error', started: false, error } };
+  }
+  return { status: 200, body: { id, status: 'provisioning', port, started: true } };
 }
 
 export async function opTeardownEnv(id, force) {
@@ -442,15 +466,34 @@ export async function opPushEnvBranch(id) {
       return { status: 500, body: { error: dirty.stderr || 'No se pudo leer el estado del entorno.' } };
     }
     if (dirty.stdout) {
-      const add = await git(['add', '-A']);
+      const protectedPaths = [...ENV_CONTEXT_LINKS, '.pad.toml'].map((rel) => rel.replaceAll(path.sep, '/'));
+      const add = await git([
+        'add', '-A', '--', '.',
+        ...protectedPaths.map((rel) => `:(exclude)${rel}`),
+      ]);
       if (add.code !== 0) {
         return { status: 500, body: { error: add.stderr || 'No se pudieron preparar los cambios.' } };
       }
-      const commit = await git([
-        'commit', '-m', `WIP: changes from Mi Consola preview env ${id}`,
-      ]);
-      if (commit.code !== 0) {
-        return { status: 500, body: { error: commit.stderr || commit.stdout || 'No se pudo crear el commit.' } };
+      const staged = await git(['diff', '--cached', '--name-only']);
+      if (staged.code !== 0) {
+        return { status: 500, body: { error: staged.stderr || 'No se pudieron verificar los cambios preparados.' } };
+      }
+      const stagedProtected = staged.stdout.split('\n').filter((rel) => protectedPaths.includes(rel));
+      if (stagedProtected.length > 0) {
+        return {
+          status: 409,
+          body: {
+            error: `Publicación bloqueada: hay archivos operativos preparados para commit (${stagedProtected.join(', ')}). Quitalos del staging antes de reintentar.`,
+          },
+        };
+      }
+      if (staged.stdout) {
+        const commit = await git([
+          'commit', '-m', `WIP: changes from Mi Consola preview env ${id}`,
+        ]);
+        if (commit.code !== 0) {
+          return { status: 500, body: { error: commit.stderr || commit.stdout || 'No se pudo crear el commit.' } };
+        }
       }
     }
 
@@ -768,6 +811,8 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
   const busyKey = claimRepo(cwd);
   if (!busyKey) return { status: 409, body: { error: 'Ya hay una operación git en curso.' } };
   const log = [];
+  let stashed = false;
+  let stashPending = false;
   try {
     const cur = (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).stdout || '';
     if (cur === 'main') {
@@ -790,8 +835,11 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
 
     // Working tree limpio para rebasar: si hay cambios sin commitear, stash.
     const dirtyRes = await git(['status', '--porcelain']);
-    const dirty = dirtyRes.code === 0 && dirtyRes.stdout.length > 0;
-    let stashed = false;
+    if (dirtyRes.code !== 0) {
+      log.push({ step: 'status', code: dirtyRes.code, out: dirtyRes.stderr || 'git status falló' });
+      return { status: 500, body: { ok: false, error: 'No se pudo leer el estado del repo antes de rebasar.', log } };
+    }
+    const dirty = dirtyRes.stdout.length > 0;
     if (dirty) {
       const s = await git(['stash', 'push', '-u', '-m', AUTO_STASH_MSG]);
       log.push({ step: 'stash', code: s.code, out: s.stdout || s.stderr });
@@ -806,6 +854,7 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
         };
       }
       stashed = s.code === 0 && !noLocalChanges;
+      stashPending = stashed;
     }
 
     // Rebase sobre origin/main. Conflicto ⇒ abort ⇒ rama intacta.
@@ -820,6 +869,7 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
         const pop = await git(['stash', 'pop']);
         log.push({ step: 'stash-pop', code: pop.code, out: pop.stdout || pop.stderr });
         popConflict = pop.code !== 0;
+        if (!popConflict) stashPending = false;
       }
       // El mensaje depende del RESULTADO real del abort/pop: si el abort falló
       // la rama pudo quedar a mitad del rebase (NO "como estaba"); si el pop
@@ -846,6 +896,7 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
       const pop = await git(['stash', 'pop']);
       log.push({ step: 'stash-pop', code: pop.code, out: pop.stdout || pop.stderr });
       popConflict = pop.code !== 0;
+      if (!popConflict) stashPending = false;
     }
     return {
       status: 200,
@@ -858,8 +909,20 @@ export async function opRebaseBranch(branch, cwd = config.projectDir) {
     };
   } catch (err) {
     const message = String(err?.message || err);
-    console.error(`[tolkien] rebase falló en ${cwd}:`, message);
-    return { status: 500, body: { error: `Falló el rebase: ${message}`, log } };
+    let stashRecovered = null;
+    if (stashPending) {
+      try {
+        const pop = await git(['stash', 'pop']);
+        stashRecovered = pop.code === 0;
+        log.push({ step: 'stash-pop-recovery', code: pop.code, out: pop.stdout || pop.stderr });
+        if (stashRecovered) stashPending = false;
+      } catch (popErr) {
+        stashRecovered = false;
+        log.push({ step: 'stash-pop-recovery', code: null, out: String(popErr?.message || popErr) });
+      }
+    }
+    console.error(`[tolkien] rebase falló en ${cwd}: ${message}; stashed=${stashed}; stashRecovered=${stashRecovered}`);
+    return { status: 500, body: { error: `Falló el rebase: ${message}`, stashed, stashRecovered, log } };
   } finally {
     releaseRepo(busyKey);
   }
@@ -899,12 +962,8 @@ export default {
           stack: stackStatus(owner),
         });
       } catch (err) {
-        const message = String(err?.message || err);
-        const fallbackConflict = /sesión .*no está confirmada|GUARD DURO|puertos/i.test(message);
-        const statusCode = Number.isInteger(err?.statusCode)
-          ? err.statusCode
-          : (fallbackConflict ? 409 : 500);
-        return res.status(statusCode).json({ error: message });
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        return res.status(statusCode).json({ error: String(err?.message || err) });
       }
     });
 
@@ -924,7 +983,8 @@ export default {
           stack: stackStatus(owner),
         });
       } catch (err) {
-        return res.status(500).json({ error: String(err?.message || err) });
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        return res.status(statusCode).json({ error: String(err?.message || err) });
       }
     });
 
@@ -932,7 +992,8 @@ export default {
       try {
         return res.json(stackStatus(stackOwner(req)));
       } catch (err) {
-        return res.status(500).json({ error: String(err?.message || err) });
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        return res.status(statusCode).json({ error: String(err?.message || err) });
       }
     });
 
@@ -1151,7 +1212,7 @@ export default {
       }
       const requestedEmail = (typeof req.query.email === 'string' ? req.query.email.trim() : '');
       if (
-        requestedEmail
+        isAdmin(req) && requestedEmail
         && requestedEmail !== ownEmail
         && !/^[^@\s]+@phase3val\.test$/.test(requestedEmail)
       ) {
@@ -1162,7 +1223,7 @@ export default {
         ));
         return;
       }
-      const email = requestedEmail || ownEmail;
+      const email = isAdmin(req) ? (requestedEmail || ownEmail) : ownEmail;
       const selectedEnv = envs.find((env) => String(env.port) === port);
       const isEnvPort = Boolean(selectedEnv && port !== '3010');
       const host = isEnvPort ? findZeroTierIp()?.ip : 'localhost';

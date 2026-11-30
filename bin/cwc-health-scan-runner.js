@@ -23,7 +23,7 @@ import {
 } from '../src/core/query-retry.js';
 import {
   ROOT, discoverUnits, unitPrompt, synthesisPrompt, parseFindings, parseSynthesis,
-  toolAllowed, writeReview, writeLock, clearLock,
+  toolAllowed, readReview, writeReview, writeLock, clearLock,
   readAuditCache, writeAuditCache, unitFingerprint, auditModelFor,
   UNIT_TIMEOUT_MS, SYNTH_TIMEOUT_MS, UNIT_MAX_TURNS, padContext,
 } from '../src/modules/health/shared.js';
@@ -36,7 +36,7 @@ import {
   COH_TIMEOUT_MS, COH_MAX_TURNS,
 } from '../src/modules/health/coherence-shared.js';
 import {
-  writeScan, writeScanLock, clearScanLock, readScanLock, isScanRunning, crossCheckPad, SCAN_HEARTBEAT_MS,
+  readScan, writeScan, writeScanLock, clearScanLock, readScanLock, isScanRunning, crossCheckPad, SCAN_HEARTBEAT_MS,
 } from '../src/modules/health/scan-shared.js';
 
 const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
@@ -109,7 +109,7 @@ async function main() {
     running: true, startedAt, updatedAt: startedAt, phase: null,
     done: 0, total: units.length + 1,
     units: units.map((u) => ({ name: u.name, label: u.label, status: 'pending', findings: 0 })),
-    findings: [], verdict: null, summary: null, error: null,
+    findings: [], verdict: null, verdictOmitted: false, summary: null, error: null,
   };
   // Estado del ESCANEO (overlay de orquestación + cross-check Pad).
   const scan = {
@@ -199,7 +199,11 @@ async function main() {
   try {
     const text = await readOnlyRun(synthesisPrompt(review.findings, padCtx), { model: 'sonnet', maxTurns: 1, timeoutMs: SYNTH_TIMEOUT_MS, allow: toolAllowed });
     const synth = parseSynthesis(text);
-    if (synth) { review.verdict = synth.verdict; review.summary = synth.summary; }
+    if (synth) {
+      review.verdict = synth.verdict;
+      review.verdictOmitted = synth.verdictOmitted;
+      review.summary = synth.summary;
+    }
     else { review.verdict = review.findings.length ? 'atencion' : 'ok'; review.summary = 'No se pudo sintetizar; ver hallazgos.'; }
   } catch (err) {
     const sev = new Set(review.findings.map((f) => f.severity));
@@ -220,7 +224,9 @@ async function main() {
 }
 
 main().catch((err) => {
-  try { const scan = { running: false, error: String(err?.message || err).slice(0, 300), finishedAt: Date.now() }; writeScan(scan); } catch { /* noop */ }
+  const error = String(err?.message || err).slice(0, 300);
+  try { writeScan({ ...(readScan() || {}), running: false, error, finishedAt: Date.now() }); } catch { /* best-effort */ }
+  try { writeReview({ ...(readReview() || {}), running: false, error }); } catch { /* best-effort */ }
   log('escaneo FALLÓ:', err?.message || err);
   finish(1);
 });

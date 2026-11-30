@@ -5,18 +5,25 @@
 // eso no se ejecutan dentro del request que aprueba el expediente.
 //
 // El runner no recibe objetos ni datos vivos de la sala: recibe únicamente el
-// dataDir resuelto y el id del expediente. Conserva el cwd, pero el server le
-// entrega un entorno mínimo por allowlist.
+// dataDir resuelto y el id del expediente. Conserva el cwd y recibe un entorno
+// mínimo por allowlist; CWC_SERVER_DATA_DIR solo apunta al store persistido de
+// chats para revalidar al dueño actual de la sala.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isAdmin } from '../src/core/auth.js';
+import { config } from '../src/core/config.js';
+import { adminFor } from '../src/core/users.js';
+import { hostUser } from '../src/core/user-space.js';
+import { salaRoot } from '../src/modules/chat/aduana.js';
 import {
-  CATALOG_CONTRACT_VERSION, getOp, validateParams,
+  CATALOG_CONTRACT_VERSION, getOp, OptionsUnavailableError, validateParams,
 } from '../src/modules/visado/catalog.js';
 import {
   ESTADOS, actualizarLatido, computeFingerprint, leerPeticion, transicionar,
   visadosDir,
 } from '../src/modules/visado/store.js';
+import { isHostAdmin } from '../src/modules/tolkien/gates.js';
 
 const log = (...args) => console.log(`[${new Date().toISOString()}]`, ...args);
 const HEARTBEAT_MS = 30 * 1000;
@@ -65,6 +72,41 @@ function errorDeAprobacion(peticion) {
   if (!aprobador) return 'La petición no tiene un aprobador válido.';
   if (!solicitante) return 'La petición no tiene un solicitante válido.';
   if (aprobador === solicitante) return 'La petición fue autoaprobada y no se puede ejecutar.';
+  return null;
+}
+
+function duenioActualSala(dataDir, salaId) {
+  const serverDataDir = process.env.CWC_SERVER_DATA_DIR || dataDir;
+  try {
+    const guardados = JSON.parse(fs.readFileSync(path.join(serverDataDir, 'chats.json'), 'utf8'));
+    if (!Array.isArray(guardados)) throw new Error('chats.json no contiene una lista');
+    const cwdSala = path.resolve(salaRoot(salaId));
+    const salas = guardados.filter((chat) => (
+      typeof chat?.cwd === 'string' && path.resolve(chat.cwd) === cwdSala
+    ));
+    if (salas.length !== 1) return { ok: true, owner: null };
+    return { ok: true, owner: salas[0].owner || hostUser() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+function errorDeAutoridadActual(op, peticion, owner) {
+  const aprobador = peticion.aprobador.userId.trim();
+  if (!owner) return 'La sala ya no existe o dejó de estar activa.';
+  if (owner !== aprobador) return 'El aprobador ya no es el dueño actual de la sala.';
+
+  const esHost = aprobador === hostUser();
+  const aproboConToken = peticion.aprobador.tipo === 'token';
+  if (aproboConToken && !esHost) return 'El token maestro quedó atribuido a un usuario no host.';
+  const sigueSiendoAdmin = aproboConToken ? esHost : adminFor(aprobador);
+  if (!sigueSiendoAdmin) return 'El aprobador ya no tiene autoridad de administrador.';
+  if (op.gate === isHostAdmin && !esHost) {
+    return 'La operación exige que el aprobador siga siendo el anfitrión.';
+  }
+  if (op.gate !== isAdmin && op.gate !== isHostAdmin) {
+    return 'El gate actual de la operación no puede revalidarse fuera del server.';
+  }
   return null;
 }
 
@@ -167,9 +209,9 @@ async function main() {
     return 1;
   }
 
-  // transicionar() hace read+write y no es CAS entre procesos. Este lockfile
-  // renovable es la garantía de que dos runners del mismo id no ejecuten la
-  // operación dos veces; si uno muere, el barrido puede relanzar tras el stale.
+  // El store serializa cada RMW con <id>.json.lock. Este segundo lock renovable
+  // cubre toda la operación larga y evita que dos runners ejecuten el mismo id;
+  // si uno muere, el barrido puede relanzar tras el stale.
   const candado = adquirirCandado(dataDir, id);
   if (!candado) {
     log(`petición ${id} ya tiene un runner activo; no se ejecuta.`);
@@ -216,25 +258,32 @@ async function main() {
       return 0;
     }
 
-    const validado = await validateParams(
-      vigente.opId,
-      vigente.params,
-      { salaId: vigente.salaId },
-    );
-    if (!validado.ok) {
-      caducar(
-        dataDir,
-        id,
-        `La opción elegida ya no existe: ${validado.detail}. Volvé a pedirla.`,
-      );
+    const sala = duenioActualSala(dataDir, vigente.salaId);
+    if (!sala.ok) {
+      log(`reintento ${id}: no se pudo leer la autoridad actual (${sala.error?.message || sala.error}).`);
       return 0;
+    }
+    const errorAutoridad = errorDeAutoridadActual(op, vigente, sala.owner);
+    if (errorAutoridad) {
+      fallarAprobada(dataDir, id, errorAutoridad);
+      return 1;
     }
 
     // El expediente es un archivo: la huella es la única garantía de que lo que
-    // se ejecutará coincide exactamente con lo aprobado.
+    // se ejecutará coincide exactamente con lo aprobado. Cubre además sala,
+    // solicitante y aprobador, y usa el secreto ya existente del server.
     let fingerprint;
     try {
-      fingerprint = computeFingerprint(vigente.opId, vigente.params);
+      fingerprint = computeFingerprint(
+        vigente.opId,
+        vigente.params,
+        {
+          salaId: vigente.salaId,
+          solicitante: vigente.solicitante,
+          aprobador: vigente.aprobador,
+        },
+        config.token,
+      );
     } catch {
       fingerprint = null;
     }
@@ -242,6 +291,29 @@ async function main() {
       const error = 'La huella del expediente no coincide: fue alterado.';
       fallarAprobada(dataDir, id, error);
       return 1;
+    }
+
+    let validado;
+    try {
+      validado = await validateParams(
+        vigente.opId,
+        vigente.params,
+        { salaId: vigente.salaId },
+      );
+    } catch (err) {
+      if (!(err instanceof OptionsUnavailableError)) throw err;
+      // Es recuperable: se conserva APROBADA. El listado del dueño podrá
+      // relanzarla cuando vuelva a estar disponible la fuente de opciones.
+      log(`reintento ${id}: opciones temporalmente no disponibles (${err.cause?.message || err.message}).`);
+      return 0;
+    }
+    if (!validado.ok) {
+      caducar(
+        dataDir,
+        id,
+        `La opción elegida ya no existe: ${validado.detail}. Volvé a pedirla.`,
+      );
+      return 0;
     }
 
     const iniciadoAt = Date.now();

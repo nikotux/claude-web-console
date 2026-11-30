@@ -544,9 +544,11 @@ export async function getStream(since, owner = hostUser()) {
   const state = stateFor(owner);
   await computeStream(owner, state);
   const from = Number.isFinite(since) ? since : 0;
+  const reset = from > state.seq;
   return {
-    fragments: state.fragments.filter((f) => f.seq > from),
+    fragments: state.fragments.filter((f) => f.seq > (reset ? 0 : from)),
     lastSeq: state.seq,
+    ...(reset ? { reset: true } : {}),
     updatedAt: new Date().toISOString(),
   };
 }

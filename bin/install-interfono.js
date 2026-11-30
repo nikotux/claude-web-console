@@ -128,10 +128,8 @@ console.log('Las sesiones NUEVAS de Claude Code toman el Interfono; las ya abier
 
 // ---- Contenido del comando /btw ----
 // $ARGUMENTS se sustituye por el texto crudo que el usuario escribe tras /btw
-// y termina en un comando ejecutado por shell (backtick de Claude Code). Va
-// entre comillas dobles para neutralizar espacios/glob/`;`/`&&`/`||`; riesgo
-// residual (backticks, $(...), comilla doble literal en el mensaje) queda
-// documentado y aceptado: es autoinfligido, el propio usuario de esa sesión.
+// antes de ejecutar el bloque shell. El heredoc con delimitador entrecomillado
+// lo entrega por stdin sin expandir $, backticks ni comillas del mensaje.
 function btwCommandText() {
   return `---
 description: Interfono — enviar un mensaje a otra sesión de Claude Code de esta máquina
@@ -142,7 +140,11 @@ corre en esta misma máquina (otra TUI o chat). El primer argumento es el nombre
 de la sesión destino (o \`all\` para broadcast); el resto es el mensaje.
 
 Resultado del envío:
-!\`node ${shellDoubleQuote(BUS)} send "$ARGUMENTS"\`
+\`\`\`!
+node ${shellDoubleQuote(BUS)} send --stdin <<'CWC_BTW_EOF'
+$ARGUMENTS
+CWC_BTW_EOF
+\`\`\`
 
 Confirmale al usuario a quién se envió. Si el comando devolvió un error o la
 lista de sesiones, mostrásela para que corrija el destino. Si el mensaje era una

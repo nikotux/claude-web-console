@@ -72,11 +72,17 @@ const SAFE_INLINE_MIME = {
 // descarga forzada, sin importar el sniffing de contenido.
 const ACTIVE_CONTENT_EXT = new Set(['.html', '.htm', '.xhtml', '.xht', '.shtml', '.svg', '.svgz', '.mhtml', '.xml']);
 
-// Sanea el nombre para uso dentro del header Content-Disposition (evita que
-// comillas o CR/LF rompan/inyecten en el header).
-function safeAttachmentName(name) {
-  const n = String(name || '').replace(/["\r\n]/g, '_');
-  return n || 'file';
+// Content-Disposition necesita un fallback ASCII válido para Node y filename*
+// para conservar el nombre Unicode que verá el navegador.
+function contentDisposition(name, disposition = 'attachment') {
+  const original = String(name || 'file').replace(/[\r\n]/g, '_');
+  const fallback = original.normalize('NFKD')
+    .replace(/[^\x20-\x7E]/g, '_')
+    .replace(/["\\]/g, '_') || 'file';
+  const encoded = encodeURIComponent(original).replace(/[!'()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 // Dueño de archivos resuelto una sola vez por request. Solo el token maestro
@@ -165,18 +171,15 @@ function safeName(name) {
   return n;
 }
 
-// Nombre único en `dir` (agrega " (n)" antes de la extensión si ya existe).
-function uniqueName(dir, name) {
-  if (!fss.existsSync(path.join(dir, name))) return name;
+// Devuelve el nombre original o agrega " (n)" antes de la extensión.
+function suffixedName(name, index) {
+  if (index === 0) return name;
   const ext = path.extname(name);
   const base = path.basename(name, ext);
-  let i = 1;
-  let cand;
-  do { cand = `${base} (${i})${ext}`; i += 1; } while (fss.existsSync(path.join(dir, cand)));
-  return cand;
+  return `${base} (${index})${ext}`;
 }
 
-// Nombre único dentro de un set en memoria (mismo esquema que uniqueName,
+// Nombre único dentro de un set en memoria (mismo esquema que suffixedName,
 // pero contra nombres ya usados en la selección en vez del filesystem).
 function uniqueZipName(usedNames, name) {
   if (!usedNames.has(name)) return name;
@@ -270,37 +273,79 @@ async function listDir(abs, showHidden) {
   return entries;
 }
 
-// Subida: destino = ?path (carpeta validada); nombre saneado y único.
+// Subida: destino = ?path (carpeta validada); nombre saneado y reservado con
+// open('wx') para que dos uploads concurrentes nunca elijan el mismo destino.
 // Error de VALIDACIÓN (destino inválido, etc.): marcado para que /upload lo
 // mapee a 400 vía statusForError, distinguiéndolo de una falla interna de disco
 // (ENOSPC/EACCES/EMFILE) que debe caer a 500 (invariantes 34/38/39/41).
 const badReq = (m) => Object.assign(new Error(m), { badRequest: true });
 
+const atomicUploadStorage = {
+  _handleFile(req, file, cb) {
+    const { root, abs: dir } = resolveReqPath(req, req.query.path || '');
+    if (!dir) return cb(badReq('Ruta inválida'));
+    let st;
+    try { st = statSafeSync(dir, root); }
+    catch { return cb(badReq('El destino no existe')); }
+    if (!st) return cb(badReq('Ruta inválida'));
+    if (!st.isDirectory()) return cb(badReq('El destino no es una carpeta'));
+
+    const raw = path.basename(file.originalname).replace(/[/\\]/g, '_') || 'archivo';
+    let index = 0;
+    const openNext = () => {
+      const filename = suffixedName(raw, index);
+      const target = path.join(dir, filename);
+      fss.open(target, 'wx', (err, fd) => {
+        if (err?.code === 'EEXIST') {
+          index += 1;
+          return openNext();
+        }
+        if (err) return cb(err);
+        const out = fss.createWriteStream(target, { fd, autoClose: true });
+        out.on('error', (streamErr) => {
+          fss.unlink(target, () => cb(streamErr));
+        });
+        out.on('finish', () => cb(null, {
+          destination: dir,
+          filename,
+          path: target,
+          size: out.bytesWritten,
+        }));
+        file.stream.pipe(out);
+      });
+    };
+    openNext();
+  },
+
+  _removeFile(req, file, cb) {
+    const target = file.path;
+    delete file.destination;
+    delete file.filename;
+    delete file.path;
+    fss.unlink(target, cb);
+  },
+};
+
 const upload = multer({
-  storage: multer.diskStorage({
-    destination(req, file, cb) {
-      const { root, abs: dir } = resolveReqPath(req, req.query.path || '');
-      if (!dir) return cb(badReq('Ruta inválida'));
-      // Igual que mkdir/rename/trash: statSafeSync valida que la carpeta REAL
-      // (symlinks resueltos) siga dentro del root — statSync crudo seguía un
-      // symlink hacia afuera y multer ESCRIBÍA fuera del root (hallazgo de
-      // salud 2026-07-05, mismo vector ya cerrado en /list, /raw, /download).
-      let st;
-      try { st = statSafeSync(dir, root); }
-      catch { return cb(badReq('El destino no existe')); }
-      if (!st) return cb(badReq('Ruta inválida'));
-      if (!st.isDirectory()) return cb(badReq('El destino no es una carpeta'));
-      cb(null, dir);
-    },
-    filename(req, file, cb) {
-      const { abs: dir } = resolveReqPath(req, req.query.path || '');
-      if (!dir) return cb(badReq('Ruta inválida'));
-      const raw = path.basename(file.originalname).replace(/[/\\]/g, '_') || 'archivo';
-      cb(null, uniqueName(dir, raw));
-    },
-  }),
+  storage: atomicUploadStorage,
   limits: { fileSize: 5 * 1024 * 1024 * 1024 }, // 5 GiB por archivo
 });
+
+// Aplica el mismo límite global a cualquier zip, sea de carpeta o selección.
+// El zip es streaming: al abortar no queda ningún archivo parcial en disco.
+function enforceZipEntryLimit(archive, label) {
+  let entryCount = 0;
+  let exceeded = false;
+  archive.on('entry', () => {
+    entryCount += 1;
+    if (entryCount <= MAX_ZIP_ENTRIES || exceeded) return;
+    exceeded = true;
+    const err = new Error(`El zip excede el máximo de ${MAX_ZIP_ENTRIES} entradas.`);
+    console.error(`[files] ${label} abortado:`, err.message);
+    archive.abort();
+    archive.emit('error', err);
+  });
+}
 
 export default {
   name: 'files',
@@ -378,6 +423,7 @@ export default {
       const { root, abs } = resolveReqPath(req, req.query.path || '');
       if (!abs) return res.status(400).json({ error: 'Ruta inválida.' });
       try {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         let st;
         try {
           st = statSafeSync(abs, root);
@@ -392,7 +438,7 @@ export default {
           res.setHeader('Content-Disposition', 'inline');
         } else if (ACTIVE_CONTENT_EXT.has(ext)) {
           res.setHeader('Content-Type', 'application/octet-stream');
-          res.setHeader('Content-Disposition', `attachment; filename="${safeAttachmentName(path.basename(abs))}"`);
+          res.setHeader('Content-Disposition', contentDisposition(path.basename(abs)));
         } else {
           let looksText = false;
           try {
@@ -408,7 +454,7 @@ export default {
             res.setHeader('Content-Disposition', 'inline');
           } else {
             res.setHeader('Content-Type', 'application/octet-stream');
-            res.setHeader('Content-Disposition', `attachment; filename="${safeAttachmentName(path.basename(abs))}"`);
+            res.setHeader('Content-Disposition', contentDisposition(path.basename(abs)));
           }
         }
 
@@ -450,10 +496,9 @@ export default {
         if (!st.isDirectory()) return res.status(400).json({ error: 'No es una carpeta.' });
         const name = path.basename(abs) || 'home';
         res.setHeader('Content-Type', 'application/zip');
-        res.setHeader('Content-Disposition', `attachment; filename="${safeAttachmentName(name)}.zip"`);
+        res.setHeader('Content-Disposition', contentDisposition(`${name}.zip`));
         const archive = new ZipArchive({ zlib: { level: 6 } });
-        let entryCount = 0;
-        let entryLimitExceeded = false;
+        enforceZipEntryLimit(archive, 'Zip de carpeta');
         archive.on('error', () => {
           try {
             if (!res.headersSent) {
@@ -463,16 +508,6 @@ export default {
             }
             res.destroy();
           } catch { /* noop */ }
-        });
-        archive.on('entry', () => {
-          entryCount += 1;
-          if (entryCount > MAX_ZIP_ENTRIES && !entryLimitExceeded) {
-            entryLimitExceeded = true;
-            const err = new Error(`El zip excede el máximo de ${MAX_ZIP_ENTRIES} entradas.`);
-            console.error('[files] Zip de carpeta abortado:', err.message);
-            archive.abort();
-            archive.emit('error', err);
-          }
         });
         res.on('close', () => {
           if (!res.writableFinished) archive.abort();
@@ -520,6 +555,7 @@ export default {
         res.setHeader('Content-Type', 'application/zip');
         res.setHeader('Content-Disposition', 'attachment; filename="archivos.zip"');
         const archive = new ZipArchive({ zlib: { level: 6 } });
+        enforceZipEntryLimit(archive, 'Zip de selección');
         archive.on('error', () => {
           try {
             if (!res.headersSent) return res.status(500).json({ error: 'No se pudo generar el zip.' });
@@ -669,10 +705,11 @@ export default {
     });
 
     r.post('/trash/restore', (req, res) => {
+      const id = req.body?.id;
+      if (typeof id !== 'string' || !id) {
+        return res.status(400).json({ error: 'id inválido.' });
+      }
       try {
-        if (resolveReqPath(req, req.body?.path || '').virtual) {
-          return res.status(400).json({ error: 'La papelera no está disponible en la carpeta del chat.' });
-        }
         const root = reqFileRoot(req);
         const owner = reqOwner(req);
         // Defensa contra symlink de escape: a diferencia de mkdir/rename/trash
@@ -684,7 +721,7 @@ export default {
         // contenido fuera del root. Igual que statSafeSync: subimos hasta el
         // ancestro existente más cercano de la carpeta destino y confirmamos
         // que su ruta REAL sigue dentro del root real antes de crear/mover nada.
-        const finalRel = restoreFromTrash(root, req.body?.id, (containerDir) => {
+        const finalRel = restoreFromTrash(root, id, (containerDir) => {
           let cur = containerDir;
           while (!fss.existsSync(cur)) {
             const parent = path.dirname(cur);

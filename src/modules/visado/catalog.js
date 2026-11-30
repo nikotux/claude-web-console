@@ -11,9 +11,44 @@ import {
   opRefreshData, opProvisionEnv, opTeardownEnv, opPushEnvBranch,
   opFetch, opUpdate, opRebaseBranch, status,
 } from '../tolkien/index.js';
-import { listEnvs, isEnvAlive } from '../tolkien/env-store.js';
+import { ENVS_DIR, listEnvs, isEnvAlive } from '../tolkien/env-store.js';
 
-export const CATALOG_CONTRACT_VERSION = 2;
+export const CATALOG_CONTRACT_VERSION = 3;
+
+export class OptionsUnavailableError extends Error {
+  constructor(source, cause) {
+    super(`No se pudieron resolver las opciones de ${source}.`);
+    this.name = 'OptionsUnavailableError';
+    this.code = 'opciones_no_disponibles';
+    this.cause = cause;
+  }
+}
+
+function optionsUnavailable(source, cause) {
+  throw new OptionsUnavailableError(source, cause);
+}
+
+function envsForOptions() {
+  try {
+    // listEnvs() trata ENOENT como «todavía no hay entornos». La lectura
+    // explícita distingue eso de un fallo transitorio de permisos/EIO, que no
+    // debe disfrazarse de una opción ausente y caducar un visado.
+    fs.readdirSync(ENVS_DIR);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return [];
+    optionsUnavailable('entornos Tolkien', err);
+  }
+  return listEnvs();
+}
+
+function pathExistsForOptions(file) {
+  try {
+    return fs.statSync(file).isDirectory();
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    optionsUnavailable('el worktree de un entorno Tolkien', err);
+  }
+}
 
 // La rama actual es el ÚNICO valor válido para rebasar: el endpoint ya rechaza
 // cualquier otra (solo rebasa la rama en la que estás parado) y main no se
@@ -24,8 +59,8 @@ async function currentBranchOptions() {
     const b = st?.branch;
     if (!b || b === 'main' || b === 'HEAD') return [];
     return [{ value: b, label: b }];
-  } catch {
-    return [];
+  } catch (err) {
+    optionsUnavailable('la rama actual de Tolkien', err);
   }
 }
 
@@ -37,8 +72,8 @@ async function envBaseOptions() {
     const b = st?.branch;
     if (b && b !== 'main' && b !== 'HEAD') opts.push({ value: b, label: `${b} (rama actual del anfitrión)` });
     return opts;
-  } catch {
-    return [{ value: 'main', label: 'main' }];
+  } catch (err) {
+    optionsUnavailable('las bases del entorno Tolkien', err);
   }
 }
 
@@ -48,12 +83,13 @@ async function liveEnvOptions(ctx) {
   const salaId = String(ctx?.salaId || '');
   if (!salaId) return [];
   try {
-    return listEnvs()
+    return envsForOptions()
       .filter((rec) => String(rec?.chatId || '') === salaId)
       .filter((rec) => rec && isEnvAlive(rec))
       .map((rec) => ({ value: rec.id, label: `${rec.id} · puerto ${rec.port ?? '?'} · ${rec.status ?? 'desconocido'}` }));
-  } catch {
-    return [];
+  } catch (err) {
+    if (err instanceof OptionsUnavailableError) throw err;
+    optionsUnavailable('los entornos vivos de la sala', err);
   }
 }
 
@@ -64,16 +100,17 @@ async function salaEnvOptions(ctx) {
   const salaId = String(ctx?.salaId || '');
   if (!salaId) return [];
   try {
-    return listEnvs()
+    return envsForOptions()
       .filter((rec) => String(rec?.chatId || '') === salaId)
-      .filter((rec) => rec?.worktree && fs.existsSync(rec.worktree))
+      .filter((rec) => rec?.worktree && pathExistsForOptions(rec.worktree))
       .map((rec) => ({
         value: rec.id,
         label: `${rec.id} · puerto ${rec.port ?? '?'} · ${rec.status ?? 'desconocido'}`,
         warn: 'Hace git push a origin de Tolkien y abre un PR en borrador; no mergea.',
       }));
-  } catch {
-    return [];
+  } catch (err) {
+    if (err instanceof OptionsUnavailableError) throw err;
+    optionsUnavailable('los entornos publicables de la sala', err);
   }
 }
 

@@ -217,6 +217,7 @@ export function evaluateCoherence(census) {
     // censor ghRe de core/inventory.js matchea comillas+gh+verbo y este mismo
     // archivo se auto-detectaría como caller (FP del censor).
     ['src/modules/backup/index.js', 'repo edit (gh) del repo de la consola (dominio propio, no Tolkien)'],
+    ['src/modules/chat/index.js', 'watcher de hitos de PR (ChatManager._gh): UN GraphQL (gh) por lote con hasta 50 aliases + run list (gh) del workflow deploy-kamal memoizado 60 s + compare por pareja con LRU — lectura por lote con presupuesto propio (pr-milestones.js) que el lector por-PR de comms/pr-read-shared.js no cubre'],
     ['src/modules/onboard/capabilities.js', 'auth status (gh) del usuario aislado; detector de onboarding, no lee PRs'],
     ['bin/cwc-gh-login-runner.js', 'auth login/status/setup-git (gh) del usuario aislado; no lee PRs'],
   ]);

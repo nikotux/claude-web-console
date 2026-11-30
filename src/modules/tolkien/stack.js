@@ -167,12 +167,15 @@ async function acquireLock(lockFile, timeoutMs = LOCK_WAIT_MS) {
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       try {
-        const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+        const staleText = fs.readFileSync(lockFile, 'utf8');
+        const lock = JSON.parse(staleText);
         if (
           (!pidAlive(Number(lock?.pid)) && Date.now() - Number(lock?.ts || 0) > 1000)
           || Date.now() - Number(lock?.ts || 0) > LOCK_STALE_MS
         ) {
-          fs.unlinkSync(lockFile);
+          const stalePath = `${lockFile}.stale-${process.pid}-${Date.now()}`;
+          fs.renameSync(lockFile, stalePath);
+          if (fs.readFileSync(stalePath, 'utf8') === staleText) fs.unlinkSync(stalePath);
           continue;
         }
       } catch (readErr) {

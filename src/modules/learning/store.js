@@ -73,10 +73,13 @@ const MAX_ACTIVITY = 300;
 const ACTIVITY_LOCK_TIMEOUT_MS = 2000;
 const ACTIVITY_LOCK_STALE_MS = 30000;
 const ACTIVITY_LOCK_RETRY_MS = 25;
-const activityLockWait = new Int32Array(new SharedArrayBuffer(4));
+const MUTATION_LOCK_TIMEOUT_MS = 15000;
+const MUTATION_LOCK_STALE_MS = 30000;
+const MUTATION_LOCK_RETRY_MS = 50;
 const ROUTE_ID_RE = /^RDA-\d+$/;
 const TOPIC_ID_RE = /^TDA-\d+$/;
-const topicMutationQueues = new Map();
+const mutationQueues = new Map();
+let staleLockCounter = 0;
 
 function ownerFor(ctx = null, owner = null) {
   if (owner) return owner;
@@ -142,14 +145,97 @@ function badInput(message) {
 function requireId(id, re, entityLabel) {
   if (!re.test(String(id))) throw notFound(entityLabel);
 }
-async function serializeTopicMutation(id, task) {
-  const previous = topicMutationQueues.get(id) || Promise.resolve();
-  const current = previous.catch(() => {}).then(task);
-  topicMutationQueues.set(id, current);
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function mutationLockFileFor(id, ctx = null) {
+  const dataDir = path.dirname(learningActivityFileFor(ownerFor(ctx)));
+  return path.join(dataDir, 'learning-locks', `${id}.lock`);
+}
+
+async function acquireFileLock(lockFile, { timeoutMs, staleMs, retryMs }) {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx', 0o600);
+      return { fd, lockFile };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+
+    try {
+      const stat = fs.statSync(lockFile);
+      if ((Date.now() - stat.mtimeMs) > staleMs) {
+        // Renombrar primero: dos procesos no pueden robar/borrar el mismo lock
+        // vencido ni retirar el lock fresco que otro acaba de crear.
+        staleLockCounter += 1;
+        const staleFile = `${lockFile}.stale-${process.pid}-${Date.now()}-${staleLockCounter}`;
+        try {
+          fs.renameSync(lockFile, staleFile);
+          try { fs.unlinkSync(staleFile); } catch {}
+          continue;
+        } catch (err) {
+          if (err?.code === 'ENOENT') continue;
+          throw err;
+        }
+      }
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      throw err;
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    await wait(Math.min(retryMs, remaining));
+  }
+}
+
+function releaseFileLock(lock) {
+  let owned = null;
+  try { owned = fs.fstatSync(lock.fd); } catch {}
+  try {
+    const stat = fs.statSync(lock.lockFile);
+    if (owned && stat.dev === owned.dev && stat.ino === owned.ino) fs.unlinkSync(lock.lockFile);
+  } catch {}
+  try { fs.closeSync(lock.fd); } catch {}
+}
+
+async function withMutationFileLock(id, ctx, task) {
+  const lock = await acquireFileLock(mutationLockFileFor(id, ctx), {
+    timeoutMs: MUTATION_LOCK_TIMEOUT_MS,
+    staleMs: MUTATION_LOCK_STALE_MS,
+    retryMs: MUTATION_LOCK_RETRY_MS,
+  });
+  if (!lock) {
+    const error = new Error('Otra actualización de Aprendizaje sigue en curso. Reintentá.');
+    error.conflict = true;
+    throw error;
+  }
+  const heartbeat = setInterval(() => {
+    try {
+      const now = new Date();
+      fs.futimesSync(lock.fd, now, now);
+    } catch {}
+  }, MUTATION_LOCK_STALE_MS / 3);
+  heartbeat.unref?.();
+  try {
+    return await task();
+  } finally {
+    clearInterval(heartbeat);
+    releaseFileLock(lock);
+  }
+}
+
+async function serializeMutation(id, ctx, task) {
+  const queueKey = `${ownerFor(ctx)}::${id}`;
+  const previous = mutationQueues.get(queueKey) || Promise.resolve();
+  const current = previous.catch(() => {}).then(() => withMutationFileLock(id, ctx, task));
+  mutationQueues.set(queueKey, current);
   try {
     return await current;
   } finally {
-    if (topicMutationQueues.get(id) === current) topicMutationQueues.delete(id);
+    if (mutationQueues.get(queueKey) === current) mutationQueues.delete(queueKey);
   }
 }
 // notFound se marca SOLO ante un 404 real de Pad — cualquier otro fallo (Pad
@@ -217,51 +303,8 @@ function saveActivity(events, ctx = null, owner = null) {
   ensureDir(ctx, owner);
   writeJsonAtomic(learningActivityFileFor(ownerFor(ctx, owner)), { events }); // atómico tmp-por-PID (fix B3 2026-07-11)
 }
-function acquireActivityLock(file) {
-  const lockFile = `${file}.lock`;
-  const deadline = Date.now() + ACTIVITY_LOCK_TIMEOUT_MS;
-  while (true) {
-    try {
-      const fd = fs.openSync(lockFile, 'wx', 0o600);
-      return { fd, lockFile };
-    } catch (err) {
-      if (err?.code !== 'EEXIST') return null;
-    }
-
-    // Un proceso muerto puede dejar el vecino bloqueado: pasados 30 s se
-    // considera rancio y se retira antes del siguiente intento.
-    try {
-      const stat = fs.statSync(lockFile);
-      if ((Date.now() - stat.mtimeMs) > ACTIVITY_LOCK_STALE_MS) {
-        fs.unlinkSync(lockFile);
-        continue;
-      }
-    } catch (err) {
-      if (err?.code === 'ENOENT') continue;
-    }
-
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return null;
-    Atomics.wait(activityLockWait, 0, 0, Math.min(ACTIVITY_LOCK_RETRY_MS, remaining));
-  }
-}
-function releaseActivityLock(lock) {
-  let owned = null;
-  try {
-    owned = fs.fstatSync(lock.fd);
-  } catch {}
-  try {
-    // No borrar un lock nuevo si el nuestro fue reemplazado por considerarse
-    // rancio mientras este proceso estuvo suspendido.
-    const stat = fs.statSync(lock.lockFile);
-    if (owned && stat.dev === owned.dev && stat.ino === owned.ino) fs.unlinkSync(lock.lockFile);
-  } catch {}
-  try {
-    fs.closeSync(lock.fd);
-  } catch {}
-}
 let actCounter = 0;
-function appendActivity(ev, ctx = null, owner = null) {
+async function appendActivity(ev, ctx = null, owner = null) {
   ensureDir(ctx, owner);
   const file = learningActivityFileFor(ownerFor(ctx, owner));
   actCounter += 1;
@@ -273,7 +316,14 @@ function appendActivity(ev, ctx = null, owner = null) {
     events.push(event);
     saveActivity(events.slice(-MAX_ACTIVITY), ctx, owner);
   };
-  const lock = acquireActivityLock(file);
+  let lock = null;
+  try {
+    lock = await acquireFileLock(`${file}.lock`, {
+      timeoutMs: ACTIVITY_LOCK_TIMEOUT_MS,
+      staleMs: ACTIVITY_LOCK_STALE_MS,
+      retryMs: ACTIVITY_LOCK_RETRY_MS,
+    });
+  } catch {}
   if (!lock) {
     // El log nunca debe romper al caller: tras agotar el lock se intenta una
     // escritura final sin bloqueo, aceptando que siga siendo best-effort.
@@ -281,9 +331,9 @@ function appendActivity(ev, ctx = null, owner = null) {
     return;
   }
   try {
-    persist();
+    try { persist(); } catch {}
   } finally {
-    releaseActivityLock(lock);
+    releaseFileLock(lock);
   }
 }
 export function listActivity(limit = 40, owner = hostUser()) {
@@ -315,7 +365,7 @@ export async function createRoute(input = {}, ctx = null) {
   const r = await createItem(ROUTES_COLLECTION, { title, content: clampStr(input.description, 4000), fields }, { ctx });
   if (!r.ok) throw padError('createRoute', r);
   const ref = r.data.ref;
-  appendActivity({ kind: 'created', entity: 'route', refId: ref, title }, ctx);
+  await appendActivity({ kind: 'created', entity: 'route', refId: ref, title }, ctx);
   const fresh = await getItem(ref, { ctx });
   const route = routeFromPadItem(fresh.ok ? fresh.data : r.data);
   return routesWithProgress([route], await topicsForProgress(ctx))[0];
@@ -323,43 +373,47 @@ export async function createRoute(input = {}, ctx = null) {
 
 export async function updateRoute(id, patch = {}, ctx = null) {
   requireId(id, ROUTE_ID_RE, 'Ruta');
-  const cur = await getItem(id, { ctx });
-  if (!cur.ok) throw notFoundOr500('updateRoute', 'Ruta', cur);
-  const f = parseFields(cur.data);
-  const body = {};
-  if (patch.title != null) body.title = clampStr(patch.title, 200).trim() || cur.data.title;
-  if (patch.description != null) body.content = clampStr(patch.description, 4000);
+  return serializeMutation(id, ctx, async () => {
+    const cur = await getItem(id, { ctx });
+    if (!cur.ok) throw notFoundOr500('updateRoute', 'Ruta', cur);
+    const f = parseFields(cur.data);
+    const body = {};
+    if (patch.title != null) body.title = clampStr(patch.title, 200).trim() || cur.data.title;
+    if (patch.description != null) body.content = clampStr(patch.description, 4000);
 
-  const nextFields = { ...f };
-  let statusChanged = null;
-  if (patch.status != null) {
-    const next = normRouteStatus(patch.status);
-    if (next !== normRouteStatus(f.status)) { statusChanged = next; nextFields.status = next; }
-  }
-  body.fields = nextFields; // SIEMPRE el objeto completo (PATCH de fields reemplaza, no mergea)
+    const nextFields = { ...f };
+    let statusChanged = null;
+    if (patch.status != null) {
+      const next = normRouteStatus(patch.status);
+      if (next !== normRouteStatus(f.status)) { statusChanged = next; nextFields.status = next; }
+    }
+    body.fields = nextFields; // SIEMPRE el objeto completo (PATCH de fields reemplaza, no mergea)
 
-  const r = await updateItem(id, body, { ctx });
-  if (!r.ok) throw padError('updateRoute', r);
+    const r = await updateItem(id, body, { ctx });
+    if (!r.ok) throw padError('updateRoute', r);
 
-  const fresh = await getItem(id, { ctx });
-  appendActivity({ kind: statusChanged ? 'status' : 'updated', entity: 'route', refId: id, title: fresh.data?.title ?? cur.data.title, detail: statusChanged || null }, ctx);
-  const route = routeFromPadItem(fresh.ok ? fresh.data : cur.data);
-  return routesWithProgress([route], await topicsForProgress(ctx))[0];
+    const fresh = await getItem(id, { ctx });
+    await appendActivity({ kind: statusChanged ? 'status' : 'updated', entity: 'route', refId: id, title: fresh.data?.title ?? cur.data.title, detail: statusChanged || null }, ctx);
+    const route = routeFromPadItem(fresh.ok ? fresh.data : cur.data);
+    return routesWithProgress([route], await topicsForProgress(ctx))[0];
+  });
 }
 
 export async function deleteRoute(id, ctx = null) {
   requireId(id, ROUTE_ID_RE, 'Ruta');
-  const cur = await getItem(id, { ctx });
-  if (!cur.ok) throw notFoundOr500('deleteRoute', 'Ruta', cur);
-  const removed = routeFromPadItem(cur.data);
-  // Archivar en Pad (soft-delete): los temas que colgaban de la ruta quedan
-  // desasignados solos (verificado en la migración de tasks: `parent_ref`
-  // desaparece de un item cuyo padre fue archivado) — no hace falta cascada
-  // manual.
-  const r = await padDeleteItem(id, { ctx });
-  if (!r.ok) throw padError('deleteRoute', r);
-  appendActivity({ kind: 'deleted', entity: 'route', refId: id, title: removed.title }, ctx);
-  return removed;
+  return serializeMutation(id, ctx, async () => {
+    const cur = await getItem(id, { ctx });
+    if (!cur.ok) throw notFoundOr500('deleteRoute', 'Ruta', cur);
+    const removed = routeFromPadItem(cur.data);
+    // Archivar en Pad (soft-delete): los temas que colgaban de la ruta quedan
+    // desasignados solos (verificado en la migración de tasks: `parent_ref`
+    // desaparece de un item cuyo padre fue archivado) — no hace falta cascada
+    // manual.
+    const r = await padDeleteItem(id, { ctx });
+    if (!r.ok) throw padError('deleteRoute', r);
+    await appendActivity({ kind: 'deleted', entity: 'route', refId: id, title: removed.title }, ctx);
+    return removed;
+  });
 }
 
 // ===== TEMAS =====
@@ -385,6 +439,7 @@ export async function listTopics(ctx = null) {
 }
 
 export async function getTopic(id, ctx = null) {
+  if (!TOPIC_ID_RE.test(String(id))) return null;
   const r = await getItem(id, { ctx });
   if (!r.ok) {
     const error = notFoundOr500('getTopic', 'Tema', r);
@@ -398,6 +453,10 @@ export async function createTopic(input = {}, ctx = null) {
   const title = clampStr(input.title, 200).trim() || 'Tema sin título';
   const routeCandidate = clampStr(input.routeId, 20).trim();
   if (routeCandidate && !ROUTE_ID_RE.test(routeCandidate)) throw badInput('Ruta inválida.');
+  if (routeCandidate) {
+    const routeR = await getItem(routeCandidate, { ctx });
+    if (!routeR.ok) throw notFoundOr500('createTopic:route', 'Ruta', routeR);
+  }
   const fields = {
     area: clampStr(input.area, 80),
     scope: normScope(input.scope),
@@ -419,10 +478,15 @@ export async function createTopic(input = {}, ctx = null) {
 
   if (routeCandidate) {
     const parentR = await setParent(ref, routeCandidate, { ctx });
-    if (!parentR.ok) throw padError('createTopic:setParent', parentR);
+    if (!parentR.ok) {
+      // La creación y el link no son transaccionales: si la ruta desapareció
+      // entre la validación y setParent, retirar el tema evita un huérfano.
+      try { await padDeleteItem(ref, { ctx }); } catch {}
+      throw padError('createTopic:setParent', parentR);
+    }
   }
 
-  appendActivity({ kind: 'created', refId: ref, title }, ctx);
+  await appendActivity({ kind: 'created', refId: ref, title }, ctx);
   const fresh = await getItem(ref, { ctx });
   return topicFromPadItem(fresh.ok ? fresh.data : r.data);
 }
@@ -431,9 +495,13 @@ export async function updateTopic(id, patch = {}, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
   const routeCandidate = patch.routeId == null ? '' : clampStr(patch.routeId, 20).trim();
   if (routeCandidate && !ROUTE_ID_RE.test(routeCandidate)) throw badInput('Ruta inválida.');
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('updateTopic', 'Tema', cur);
+    if (routeCandidate) {
+      const routeR = await getItem(routeCandidate, { ctx });
+      if (!routeR.ok) throw notFoundOr500('updateTopic:route', 'Ruta', routeR);
+    }
     const f = parseFields(cur.data);
     const body = {};
     if (patch.title != null) body.title = clampStr(patch.title, 200).trim() || cur.data.title;
@@ -458,21 +526,38 @@ export async function updateTopic(id, patch = {}, ctx = null) {
     }
     body.fields = nextFields; // SIEMPRE el objeto completo (PATCH de fields reemplaza, no mergea)
 
+    // Si el cambio de relación falla después del PATCH, restaurar best-effort
+    // solo los campos que este update tocó; el estado previo del parent queda
+    // intacto cuando setParent/deleteLink rechazan la operación.
+    const previousBody = { fields: f };
+    if (body.title !== undefined) previousBody.title = cur.data.title;
+    if (body.content !== undefined) previousBody.content = cur.data.content || '';
+    if (body.tags !== undefined) previousBody.tags = parseTagsField(cur.data);
+    const restoreBody = async () => {
+      try { await updateItem(id, previousBody, { ctx }); } catch {}
+    };
+
     const r = await updateItem(id, body, { ctx });
     if (!r.ok) throw padError('updateTopic', r);
 
     if (patch.routeId !== undefined) {
       if (routeCandidate) {
         const parentR = await setParent(id, routeCandidate, { ctx });
-        if (!parentR.ok) throw padError('updateTopic:setParent', parentR);
+        if (!parentR.ok) {
+          await restoreBody();
+          throw padError('updateTopic:setParent', parentR);
+        }
       } else if (cur.data.parent_link_id) {
         const unlinkR = await deleteLink(cur.data.parent_link_id, { ctx });
-        if (!unlinkR.ok) throw padError('updateTopic:deleteLink', unlinkR);
+        if (!unlinkR.ok) {
+          await restoreBody();
+          throw padError('updateTopic:deleteLink', unlinkR);
+        }
       }
     }
 
     const fresh = await getItem(id, { ctx });
-    appendActivity({ kind: statusChanged ? 'status' : 'updated', refId: id, title: fresh.data?.title ?? cur.data.title, detail: statusChanged || null }, ctx);
+    await appendActivity({ kind: statusChanged ? 'status' : 'updated', refId: id, title: fresh.data?.title ?? cur.data.title, detail: statusChanged || null }, ctx);
     return topicFromPadItem(fresh.ok ? fresh.data : cur.data);
   });
 }
@@ -488,7 +573,7 @@ const MAX_EXPLAIN_VERSIONS = 5;
 const MAX_EXPLAIN_FILES = 40;
 export async function saveExplanation(id, { explanation, model, scope, fingerprint, files } = {}, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('saveExplanation', 'Tema', cur);
     const f = parseFields(cur.data);
@@ -511,7 +596,7 @@ export async function saveExplanation(id, { explanation, model, scope, fingerpri
     if (scope) nextFields.scope = normScope(scope);
     const r = await updateItem(id, { fields: nextFields }, { ctx });
     if (!r.ok) throw padError('saveExplanation', r);
-    appendActivity({ kind: 'explained', refId: id, title: cur.data.title, detail: nextExp.model || null }, ctx);
+    await appendActivity({ kind: 'explained', refId: id, title: cur.data.title, detail: nextExp.model || null }, ctx);
     const fresh = await getItem(id, { ctx });
     return topicFromPadItem(fresh.ok ? fresh.data : cur.data);
   });
@@ -546,7 +631,7 @@ export async function addContexto(id, { text, source } = {}, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
   const clean = clampStr(text, CONTEXT_ENTRY_MAX).trim();
   if (!clean) { const e = new Error('La entrada de contexto está vacía.'); e.badInput = true; throw e; }
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('addContexto', 'Tema', cur);
     const f = parseFields(cur.data);
@@ -557,7 +642,7 @@ export async function addContexto(id, { text, source } = {}, ctx = null) {
     const nextList = [entry, ...list].slice(0, MAX_CONTEXT_ENTRIES);
     const r = await updateItem(id, { fields: { ...f, contextoEntradas: nextList } }, { ctx });
     if (!r.ok) throw padError('addContexto', r);
-    appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: entry.source }, ctx);
+    await appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: entry.source }, ctx);
     const fresh = await getItem(id, { ctx });
     return topicFromPadItem(fresh.ok ? fresh.data : cur.data);
   });
@@ -583,7 +668,7 @@ export async function updateContextoEntry(id, entryId, text, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
   const clean = clampStr(text, CONTEXT_ENTRY_MAX).trim();
   if (!clean) { const e = new Error('La entrada de contexto está vacía.'); e.badInput = true; throw e; }
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('updateContextoEntry', 'Tema', cur);
     const f = parseFields(cur.data);
@@ -593,7 +678,7 @@ export async function updateContextoEntry(id, entryId, text, ctx = null) {
     const nextList = list.map((entry) => (entry.id === entryId ? { ...entry, text: clean, at: Date.now() } : entry));
     const r = await updateItem(id, { fields: { ...f, contextoEntradas: nextList } }, { ctx });
     if (!r.ok) throw padError('updateContextoEntry', r);
-    appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: 'edit' }, ctx);
+    await appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: 'edit' }, ctx);
     const fresh = await getItem(id, { ctx });
     return topicFromPadItem(fresh.ok ? fresh.data : cur.data);
   });
@@ -601,7 +686,7 @@ export async function updateContextoEntry(id, entryId, text, ctx = null) {
 
 export async function deleteContextoEntry(id, entryId, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('deleteContextoEntry', 'Tema', cur);
     const f = parseFields(cur.data);
@@ -611,7 +696,7 @@ export async function deleteContextoEntry(id, entryId, ctx = null) {
     if (nextList.length === list.length) { const e = new Error('Entrada inexistente.'); e.notFound = true; throw e; }
     const r = await updateItem(id, { fields: { ...f, contextoEntradas: nextList } }, { ctx });
     if (!r.ok) throw padError('deleteContextoEntry', r);
-    appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: 'delete' }, ctx);
+    await appendActivity({ kind: 'context', refId: id, title: cur.data.title, detail: 'delete' }, ctx);
     const fresh = await getItem(id, { ctx });
     return topicFromPadItem(fresh.ok ? fresh.data : cur.data);
   });
@@ -619,13 +704,13 @@ export async function deleteContextoEntry(id, entryId, ctx = null) {
 
 export async function deleteTopic(id, ctx = null) {
   requireId(id, TOPIC_ID_RE, 'Tema');
-  return serializeTopicMutation(id, async () => {
+  return serializeMutation(id, ctx, async () => {
     const cur = await getItem(id, { ctx });
     if (!cur.ok) throw notFoundOr500('deleteTopic', 'Tema', cur);
     const removed = topicFromPadItem(cur.data);
     const r = await padDeleteItem(id, { ctx });
     if (!r.ok) throw padError('deleteTopic', r);
-    appendActivity({ kind: 'deleted', refId: id, title: removed.title }, ctx);
+    await appendActivity({ kind: 'deleted', refId: id, title: removed.title }, ctx);
     return removed;
   });
 }

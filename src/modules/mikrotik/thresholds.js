@@ -56,6 +56,9 @@ function configMtime(configPath) {
 
 export function loadThresholds() {
   const configPath = path.join(resolveDataDir(), 'mikrotik', 'thresholds.json');
+  const cachedThresholds = thresholdsCache.file === configPath
+    ? thresholdsCache.thresholds
+    : null;
   let thresholds = copyDefaults();
   let mtimeMs = null;
 
@@ -88,8 +91,11 @@ export function loadThresholds() {
       validateThresholds(thresholds);
     }
   } catch (error) {
-    console.error(`[mikrotik] thresholds.json inválido; se usan los umbrales por defecto: ${error?.message}`);
-    thresholds = copyDefaults();
+    const fallback = cachedThresholds
+      ? 'se conservan los últimos umbrales válidos'
+      : 'se usan los umbrales por defecto';
+    console.error(`[mikrotik] thresholds.json inválido; ${fallback}: ${error?.message}`);
+    thresholds = cachedThresholds ?? copyDefaults();
     try {
       mtimeMs = configMtime(configPath);
     } catch {

@@ -12,6 +12,7 @@
 // (Tolkien, de donde cuelga el MCP con Graph — mismo cwd que usa Teams).
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { config } from '../src/core/config.js';
+import { fetchMailSample } from '../src/core/microsoft-mail-client.js';
 import { settingSourcesFor } from '../src/core/sdk-settings.js';
 import { readContacts, readSelf } from '../src/modules/comms/shared.js';
 import {
@@ -25,6 +26,8 @@ import { padContextForUser, sharedPadContextForUser } from '../src/core/pad-cont
 const log = (...a) => console.log(`[${new Date().toISOString()}]`, '[retro-email]', ...a);
 const FEEDBACK_CONTACT_ID = 'chris';
 const FEEDBACK_DEDUP_LIMIT = 30;
+const PREFLIGHT_MAX_MESSAGES = 240;
+const runnerOwner = String(process.argv[2] || '').trim() || null;
 
 // Dedup pid-aware (patrón bugs/index.js:spawnTriage / comms-teams-runner): el
 // server ya reservó el lock con MI pid al spawnearme (mismo tick que
@@ -39,6 +42,70 @@ function finish(code) { clearInterval(heartbeat); clearEmailLock(); process.exit
 
 const denyMsg = 'Escaneo de correo: SOLO graph_read_email/graph_read_email_body.';
 const denyHook = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denyMsg } };
+
+function receivedBucketLimit(sample, bucketIndex) {
+  const strata = sample.sampling?.buckets?.length * 2;
+  if (!strata) return 0;
+  const base = Math.floor(sample.maxMessages / strata);
+  const remainder = sample.maxMessages % strata;
+  const receivedStratum = bucketIndex * 2;
+  return base + (receivedStratum < remainder ? 1 : 0);
+}
+
+function bucketCoversCursor(sample, bucket, bucketIndex, cursorMs) {
+  const limit = receivedBucketLimit(sample, bucketIndex);
+  if (!limit || bucket.received < limit) return true;
+
+  // Un bucket lleno solo prueba cobertura si la página ordenada desc llegó al
+  // cursor. Si no, podría ocultar un correo nuevo de Chris y hacemos fail-open.
+  return sample.messages.some((message) => {
+    if (message.direction !== 'received') return false;
+    const receivedMs = Date.parse(message.dateTime || '');
+    return Number.isFinite(receivedMs)
+      && receivedMs >= Date.parse(bucket.from)
+      && receivedMs < Date.parse(bucket.to)
+      && receivedMs <= cursorMs;
+  });
+}
+
+async function emailPreflight(username, contact, cursorIso) {
+  if (!username) return { skipModel: false, reason: 'dueño no disponible' };
+  const sender = String(contact?.email || '').trim().toLowerCase();
+  if (!sender || !sender.includes('@')) return { skipModel: false, reason: 'remitente no resoluble' };
+
+  const cursorMs = Date.parse(String(cursorIso || ''));
+  const now = new Date();
+  if (!Number.isFinite(cursorMs) || cursorMs >= now.getTime()) {
+    return { skipModel: false, reason: 'cursor ausente o inválido' };
+  }
+
+  const sample = await fetchMailSample(username, { now, maxMessages: PREFLIGHT_MAX_MESSAGES });
+  if (!sample.ok) return { skipModel: false, reason: sample.reason || 'Graph no disponible' };
+  if (cursorMs < Date.parse(sample.range?.from || '')) {
+    return { skipModel: false, reason: 'cursor fuera de la ventana cubierta' };
+  }
+
+  const hasNewMail = sample.messages.some((message) => {
+    if (message.direction !== 'received') return false;
+    const receivedMs = Date.parse(message.dateTime || '');
+    return Number.isFinite(receivedMs)
+      && receivedMs > cursorMs
+      && String(message.from?.address || '').trim().toLowerCase() === sender;
+  });
+  if (hasNewMail) return { skipModel: false, reason: 'hay novedades' };
+
+  const buckets = sample.sampling?.buckets;
+  if (!Array.isArray(buckets) || buckets.some((bucket, index) => {
+    const fromMs = Date.parse(bucket.from || '');
+    const toMs = Date.parse(bucket.to || '');
+    const overlaps = Number.isFinite(fromMs) && Number.isFinite(toMs)
+      && toMs > cursorMs && fromMs < now.getTime();
+    return overlaps && !bucketCoversCursor(sample, bucket, index, cursorMs);
+  })) {
+    return { skipModel: false, reason: 'muestra incompleta' };
+  }
+  return { skipModel: true, reason: 'sin-novedades' };
+}
 
 async function feedbackForDedup(ctx) {
   try {
@@ -127,6 +194,24 @@ async function run() {
   if (!contact) throw new Error(`No hay un contacto "${FEEDBACK_CONTACT_ID}" configurado en Comunicaciones — agregalo con su email (⚙ Sistema o el CLI cwc-comms) para poder escanear su correo.`);
   const self = readSelf();
   const prev = readEmailScan();
+  let preflight;
+  try {
+    preflight = await emailPreflight(runnerOwner, contact, prev.lastReceivedAt);
+  } catch (err) {
+    preflight = { skipModel: false, reason: err?.message || 'error inesperado' };
+  }
+  if (preflight.skipModel) {
+    writeEmailScan({
+      ...prev,
+      status: 'done',
+      scannedAt: Date.now(),
+      preflight: 'sin-novedades',
+      error: null,
+    });
+    log('OK: preflight sin novedades; resultado anterior conservado (0 tokens).');
+    return;
+  }
+  log(`preflight no concluyente (${preflight.reason}); continúo con el escaneo actual.`);
   const ctx = padContextForUser(null); // corrida bajo botón admin del host ⇒ Pad de 'console' (retrocompat)
   const sharedCtx = sharedPadContextForUser(null); // mismo principal host, pero workspace común explícito
   const existing = await feedbackForDedup(ctx);

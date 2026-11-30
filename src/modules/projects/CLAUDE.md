@@ -22,14 +22,15 @@ medio (otra sesión de Claude editándolo) responde 409 sin pisar
 nada. GUARDIÁN con IA (POST /:key/context/section/:i/analyze,
 admin o dueño de su proyecto, valida hash ANTES de gastar tokens):
 corrida corta del SDK
-(haiku, 1 turno, CERO herramientas — las dos capas de la regla 6
+(sonnet, 1 turno, CERO herramientas — las dos capas de la regla 6
 acá deniegan TODO) que compara sección vieja vs nueva y devuelve
 {removed, added, modified, risk ok|atencion|critico, riskWhy,
 summary}. DESACOPLADA a runner (regla de oro, 2026-07-05: antes
 corría INLINE en el handler y un deploy a mitad la perdía con los
 tokens gastados): el POST persiste el job en el `.cwc-data` del
 usuario que lo pidió (`<userDataDir>/projects-analyze/<id>.json`;
-para el host sigue siendo `~/.cwc-data/projects-analyze/<id>.json`)
+para el host sigue siendo `~/.cwc-data/projects-analyze/<id>.json`;
+máximo 100 KB por contenido y 3 jobs `running` frescos por dueño)
 (id DETERMINÍSTICO por
 proyecto+sección+hash+contenido: un reintento reusa el MISMO job,
 sin runner duplicado — lock implícito por identidad), spawnea

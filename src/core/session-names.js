@@ -71,6 +71,12 @@ export function setSessionOwner(id, owner) {
   if (owner) owners[id] = owner; else delete owners[id];
   return saveOwners(owners);
 }
+export function deleteSessionOwner(id) {
+  const owners = loadOwners();
+  if (!Object.hasOwn(owners, id)) return true;
+  delete owners[id];
+  return saveOwners(owners);
+}
 export function ownerForSession(id) {
   return loadOwners()[id] || null;
 }

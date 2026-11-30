@@ -12,6 +12,7 @@ import {
   updateItem,
   getItem,
 } from '../../core/pad-service-client.js';
+import { withUnifiPadLock } from './inventory-shared.js';
 
 const COLLECTION = 'auditoria-red';
 const UID = 'voz-audit';
@@ -350,7 +351,9 @@ function auditMarkdown(audit, previousContent, lastRun) {
   ].join('\n');
 }
 
-export async function snapshotToPad() {
+let snapshotInFlight = null;
+
+async function runSnapshotToPad() {
   try {
     const audit = await buildVoiceAudit();
     const listed = await listItems(COLLECTION);
@@ -393,5 +396,18 @@ export async function snapshotToPad() {
     };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+export async function snapshotToPad() {
+  if (snapshotInFlight) {
+    return snapshotInFlight;
+  }
+
+  snapshotInFlight = withUnifiPadLock(runSnapshotToPad);
+  try {
+    return await snapshotInFlight;
+  } finally {
+    snapshotInFlight = null;
   }
 }

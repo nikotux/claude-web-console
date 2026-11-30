@@ -42,9 +42,11 @@ host como fallback. Si falta el clon, el guardado conserva el master sin crear u
 ## Contratos de los stores
 
 - meta-store.js mantiene contexto adicional e histórico por ticket/PR en el Pad
-  LOCAL. La extracción del transcript es determinística; no usa IA.
+  LOCAL. Sus mutaciones se serializan también entre procesos con locks stale-safe
+  bajo el dataDir; la extracción valida el sessionId y es determinística, sin IA.
 - context-store.js conserva los marcadores cwc:tickets-context en CLAUDE.local.md,
-  respeta el texto manual externo al bloque y genera .cwc-ticket-playbook.md.
+  rechaza marcadores corruptos sin escribir, respeta el texto manual externo al
+  bloque y genera .cwc-ticket-playbook.md.
   verifySync devuelve ok, stale, missing o unavailable.
 - El fan-out del host sólo alcanza clones provisionados sin master propio work/pr;
   renderiza desde cada scope y nunca copia el CLAUDE.local.md completo del host.

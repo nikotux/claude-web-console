@@ -76,8 +76,8 @@ const priceRank = (k) => PRICE_INPUT[k] ?? 0; // mayor = más costoso
 // ===== Límites del PLAN (ventanas de claude.ai) =====
 // Exportadas: el bloque del pie (modules/stats/plan-limits.js) las reusa para
 // pintar las MISMAS barras con idéntico criterio de color/formato (fuente única).
-export async function fetchLimits(fresh = false) {
-  const res = await fetch(`/api/tokens/limits${fresh ? '?fresh=1' : ''}`);
+export async function fetchLimits(fresh = false, { signal } = {}) {
+  const res = await fetch(`/api/tokens/limits${fresh ? '?fresh=1' : ''}`, { signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || t('usage.limits.readError', 'No se pudieron leer los límites.'));
   return data;

@@ -160,6 +160,15 @@ export function mergeChatbotThreads(existing, fresh) {
   const byId = new Map();
   for (const t of (existing || [])) byId.set(t.contactId, { ...t, messages: [...(t.messages || [])] });
   for (const t of (fresh || [])) {
+    // La atribución puede corregirse entre corridas. Antes de insertar lo fresco,
+    // sacar esas mismas claves de cualquier otro contacto evita que el mensaje
+    // quede duplicado para siempre en el hilo viejo y en el nuevo.
+    const incomingKeys = new Set((t.messages || []).map(msgKey));
+    for (const [contactId, other] of byId) {
+      if (contactId === t.contactId) continue;
+      other.messages = other.messages.filter((m) => !incomingKeys.has(msgKey(m)));
+      if (!other.messages.length) byId.delete(contactId);
+    }
     const cur = byId.get(t.contactId);
     if (!cur) { byId.set(t.contactId, { ...t, messages: [...(t.messages || [])] }); continue; }
     // Índice por clave: mensaje nuevo → agregar; mismo mensaje con MÁS texto

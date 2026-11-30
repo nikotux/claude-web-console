@@ -22,7 +22,7 @@ const {
   resolveSite,
   uploadFile,
 } = await import('../src/core/microsoft-sharepoint-client.js');
-const { hostUser } = await import('../src/core/user-space.js');
+const { hostUser, userFileRoot } = await import('../src/core/user-space.js');
 const { materializeIntoChat } = await import('../src/modules/chat/attachments.js');
 
 function usage() {
@@ -145,6 +145,7 @@ async function main() {
   const { flags, rest } = parseArgs(process.argv.slice(2));
   const cmd = rest[0] || 'help';
   const username = flags.user || hostUser();
+  const localRoot = userFileRoot(username);
   if (flags.help || cmd === 'help') { usage(); return; }
 
   if (cmd === 'ls') {
@@ -167,10 +168,10 @@ async function main() {
     const label = basenameFromSharePointPath(filePath);
 
     if (flags.chat) {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cwc-sharepoint-'));
+      const tmpDir = await fs.mkdtemp(path.join(localRoot, '.cwc-sharepoint-'));
       const tmpAbs = path.join(tmpDir, label);
       try {
-        const downloaded = await downloadFile(username, site, filePath, tmpAbs);
+        const downloaded = await downloadFile(username, site, filePath, tmpAbs, { root: localRoot });
         const materialized = await materializeIntoChat(flags.chat, tmpAbs, { label });
         if (!materialized?.ok) {
           throw new Error('No se pudo materializar el archivo en el chat: ' + (materialized?.reason || 'motivo desconocido'));
@@ -184,7 +185,7 @@ async function main() {
     }
 
     const destAbs = flags.out ? path.resolve(flags.out) : path.resolve(process.cwd(), label);
-    const downloaded = await downloadFile(username, site, filePath, destAbs);
+    const downloaded = await downloadFile(username, site, filePath, destAbs, { root: localRoot });
     if (flags.json) printJson(downloaded);
     else console.log(`OK: ${downloaded.name} descargado en ${printablePath(downloaded.dest)} (${formatSize(downloaded.size)}).`);
     return;
@@ -201,7 +202,7 @@ async function main() {
       return;
     }
     const site = await resolveSite(username, siteArg);
-    const uploaded = await uploadFile(username, site, folderPath, srcAbs, { as: flags.as || null });
+    const uploaded = await uploadFile(username, site, folderPath, srcAbs, { as: flags.as || null, root: localRoot });
     if (flags.json) printJson(uploaded);
     else console.log(`OK: ${uploaded.name || path.basename(srcAbs)} subido a ${folderPath || '/'}.`);
     return;

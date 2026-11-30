@@ -16,6 +16,26 @@ import { heat, fmtBytes, fmtUptime } from '../stats/stats.js';
 
 const API = '/api/health';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function requestScan(url) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error(t('system.inventory.networkError', 'No se pudo contactar al servidor.'));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || t('system.inventory.scanReadError', 'No se pudo leer el censo.'));
+  }
+  const validCounts = data?.counts && ['modules', 'frontend', 'runners', 'aiEngines']
+    .every((key) => Number.isFinite(data.counts[key]));
+  const validLists = ['modules', 'frontend', 'runners', 'aiEngines']
+    .every((key) => Array.isArray(data?.[key]));
+  if (!validCounts || !validLists) {
+    throw new Error(t('system.inventory.invalidResponse', 'El servidor devolvió un censo inválido.'));
+  }
+  return data;
+}
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('es', { day: '2-digit', month: 'short' }) + ' · ' + new Date(ms).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '—');
 const engineName = (f) => String(f || '').split('/').pop().replace(/^cwc-|\.js$/g, '') || f;
 
@@ -33,8 +53,15 @@ export function mountDashboardPanel(el, ctx) {
   let scanning = false;
   // El panel vive dentro del modal de Sistema; se desmonta al cambiar de ítem o
   // cerrar el modal. Un MutationObserver detecta la desconexión para frenar polls.
-  const obs = new MutationObserver(() => { if (!el.isConnected) { alive = false; obs.disconnect(); } });
-  obs.observe(document.body, { childList: true, subtree: true });
+  const observedParent = el.parentNode;
+  const obs = new MutationObserver(() => {
+    if (!el.isConnected || (observedParent && el.parentNode !== observedParent)) {
+      alive = false;
+      obs.disconnect();
+    }
+  });
+  if (observedParent) obs.observe(observedParent, { childList: true });
+  else obs.observe(document.body, { childList: true, subtree: true });
 
   // ===== Recursos del servidor (núcleos/CPU/RAM/disco/load/uptime) =====
   function resourcesHtml(res) {
@@ -185,16 +212,18 @@ export function mountDashboardPanel(el, ctx) {
     scanning = !!force;
     if (force && lastData) render(lastData);
     try {
-      const d = await (await fetch(`${API}/scan${force ? '?force=1' : ''}`)).json();
+      const d = await requestScan(`${API}/scan${force ? '?force=1' : ''}`);
       if (!alive) return;
       scanning = false;
       lastData = d;
       render(d);
-    } catch {
+    } catch (error) {
       if (!alive) return;
       scanning = false;
-      if (lastData) render(lastData);
-      else wrap.innerHTML = `<p class="hp-empty">${t('system.inventory.scanReadError', 'No se pudo leer el censo.')}</p>`;
+      if (lastData) {
+        render(lastData);
+        wrap.insertAdjacentHTML('afterbegin', `<p class="hp-empty">${esc(error?.message || t('system.inventory.scanReadError', 'No se pudo leer el censo.'))}</p>`);
+      } else wrap.innerHTML = `<p class="hp-empty">${esc(error?.message || t('system.inventory.scanReadError', 'No se pudo leer el censo.'))}</p>`;
     }
   }
 

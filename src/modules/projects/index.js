@@ -36,12 +36,14 @@ import {
   listContextSections, readContextSection, writeContextSection, hashOf,
 } from './memory.js';
 import {
-  analyzeJobId, readAnalyzeJob, writeAnalyzeJob, spawnAnalyzeRunner, jobResult, isFreshRunning,
+  analyzeDirFor, analyzeJobId, readAnalyzeJob, writeAnalyzeJob, spawnAnalyzeRunner, jobResult, isFreshRunning,
 } from './analyze-shared.js';
 import { mountPersonalization } from './personalization.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONSOLE_DIR = path.resolve(__dirname, '..', '..', '..'); // raíz de este mismo repo
+const MAX_ANALYZE_SIZE = 100 * 1024;
+const MAX_RUNNING_ANALYSES = 3;
 
 const displayName = (n) => (n ? n[0].toUpperCase() + n.slice(1) : 'Tolkien');
 
@@ -114,9 +116,22 @@ function requireHash(req, res) {
   return false;
 }
 
+// Cuenta solo jobs cuyo runner todavía puede seguir vivo; los stale no deben
+// bloquear análisis nuevos del mismo dueño.
+function countFreshAnalyzeJobs(owner) {
+  let files;
+  try { files = fs.readdirSync(analyzeDirFor(owner)); }
+  catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+  return files.reduce((total, file) => {
+    if (!/^[0-9a-f]{24}\.json$/.test(file)) return total;
+    const job = readAnalyzeJob(file.slice(0, -5), owner);
+    return total + (isFreshRunning(job, owner) ? 1 : 0);
+  }, 0);
+}
+
 // ===== Análisis con IA de un cambio de contexto (guardián del CLAUDE.md) =====
 // Compara la sección ANTERIOR vs la NUEVA con una corrida corta del SDK
-// (haiku, 1 turno, CERO herramientas). DESACOPLADO (regla de oro 2026-07-04):
+// (sonnet, 1 turno, CERO herramientas). DESACOPLADO (regla de oro 2026-07-04):
 // la corrida NO vive en el handler Express — el POST persiste el job en
 // <dataDir-del-dueño>/projects-analyze/<id>.json y spawnea
 // bin/cwc-projects-analyze-runner.js detached; el front encuesta el GET (solo
@@ -255,11 +270,17 @@ export default {
           return res.status(409).json({ error: 'El contexto cambió desde que abriste esta sección. Recargá y reintentá.' });
         }
         const after = String(req.body?.content ?? '');
+        if (Buffer.byteLength(after) > MAX_ANALYZE_SIZE) {
+          return res.status(400).json({ error: 'El contenido supera el máximo de 100 KB.' });
+        }
         const owner = systemScopeFor(req).user;
         const id = analyzeJobId(req.params.key, req.params.i, sec.hash, after, owner);
         const job = readAnalyzeJob(id, owner);
         if (job && (isFreshRunning(job, owner) || job.status === 'done')) {
           return res.json({ ok: true, id, ...jobResult(job, owner) });
+        }
+        if (countFreshAnalyzeJobs(owner) >= MAX_RUNNING_ANALYSES) {
+          return res.status(429).json({ error: 'Ya hay 3 análisis en curso. Esperá a que termine uno.' });
         }
         const pending = {
           status: 'running', key: req.params.key, section: String(req.params.i),

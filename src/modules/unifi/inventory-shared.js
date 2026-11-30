@@ -1,4 +1,7 @@
 // Escaneo ESTRUCTURAL del UDM Pro → Pad local (colección infraestructura-de-red). Re-ejecutable: upsert por campo uid; entidad ausente en el escaneo se marca 'retirado', no se borra. Estructura (config), NO telemetría. PLAN-774.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   getDevices,
   getNetworks,
@@ -14,8 +17,12 @@ import {
   addLink,
   listLinks,
 } from '../../core/pad-service-client.js';
+import { resolveDataDir } from '../../core/data-dir.js';
 
 const COLLECTION = 'infraestructura-de-red';
+const PAD_LOCK_STALE_MS = 2 * 60 * 1000;
+const PAD_LOCK_RETRY_MS = 250;
+const PAD_LOCK_HEARTBEAT_MS = 15 * 1000;
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -69,6 +76,7 @@ function rawBlock(obj) {
 async function buildInventory() {
   const inventory = [];
   const failedCategories = [];
+  const emptyCategories = [];
 
   function recordCategoryFailure(kind, label, err) {
     const error = String(err?.message || err);
@@ -76,8 +84,15 @@ async function buildInventory() {
     console.warn(`[unifi-inventory] No se pudieron escanear ${label}: ${error}`);
   }
 
+  function recordEmptyCategory(kind, label, rows) {
+    if (asArray(rows).length === 0) {
+      emptyCategories.push({ kind, label });
+    }
+  }
+
   try {
     const devices = await getDevices();
+    recordEmptyCategory('dispositivo', 'dispositivos', devices);
     for (const d of asArray(devices)) {
       if (!d?.id) continue;
       const updatable = d.firmwareUpdatable === true ? 'si' : (d.firmwareUpdatable === false ? 'no' : 'na');
@@ -105,6 +120,7 @@ async function buildInventory() {
 
   try {
     const networks = await getNetworks();
+    recordEmptyCategory('red', 'redes/VLANs', networks);
     for (const n of asArray(networks)) {
       if (!n?._id) continue;
       inventory.push({
@@ -130,6 +146,7 @@ async function buildInventory() {
 
   try {
     const wlans = await getWlans();
+    recordEmptyCategory('wifi', 'WiFi', wlans);
     for (const w of asArray(wlans)) {
       if (!w?._id) continue;
       inventory.push({
@@ -156,6 +173,7 @@ async function buildInventory() {
 
   try {
     const policies = await getFirewallPolicies();
+    recordEmptyCategory('firewall', 'políticas de firewall', policies);
     for (const p of asArray(policies)) {
       if (!p?.id) continue;
       inventory.push({
@@ -181,6 +199,7 @@ async function buildInventory() {
 
   try {
     const fixedClients = await getFixedClients();
+    recordEmptyCategory('reserva', 'reservas IP', fixedClients);
     for (const u of asArray(fixedClients)) {
       if (!u?._id) continue;
       inventory.push({
@@ -200,7 +219,7 @@ async function buildInventory() {
     recordCategoryFailure('reserva', 'reservas IP', err);
   }
 
-  return { inventory, failedCategories };
+  return { inventory, failedCategories, emptyCategories };
 }
 
 function itemsArray(data) {
@@ -217,9 +236,88 @@ function parseFields(item) {
 
 let scanInFlight = null;
 
+function padLockFile() {
+  return path.join(resolveDataDir(), 'unifi-pad.lock');
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readLockTimestamp(lockFile) {
+  try { return (await fs.promises.stat(lockFile)).mtimeMs; } catch { return null; }
+}
+
+async function acquirePadLock() {
+  const lockFile = padLockFile();
+  await fs.promises.mkdir(path.dirname(lockFile), { recursive: true, mode: 0o700 });
+  const token = crypto.randomUUID();
+
+  while (true) {
+    try {
+      const handle = await fs.promises.open(lockFile, 'wx', 0o600);
+      try {
+        await handle.writeFile(`${JSON.stringify({ pid: process.pid, token, ts: Date.now() })}\n`);
+      } finally {
+        await handle.close();
+      }
+      return { lockFile, token };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+
+    const ts = await readLockTimestamp(lockFile);
+    if (ts != null && Date.now() - ts > PAD_LOCK_STALE_MS) {
+      const staleFile = `${lockFile}.stale-${process.pid}-${crypto.randomUUID()}`;
+      try {
+        await fs.promises.rename(lockFile, staleFile);
+        await fs.promises.unlink(staleFile).catch(() => {});
+        continue;
+      } catch (err) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
+    }
+
+    await wait(PAD_LOCK_RETRY_MS + Math.floor(Math.random() * PAD_LOCK_RETRY_MS));
+  }
+}
+
+async function refreshPadLock(lock) {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(lock.lockFile, 'utf8'));
+    if (data?.token !== lock.token) return;
+    const now = new Date();
+    await fs.promises.utimes(lock.lockFile, now, now);
+  } catch { /* el finally o un ladrón de stale resolverá el lock */ }
+}
+
+async function releasePadLock(lock) {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(lock.lockFile, 'utf8'));
+    if (data?.token === lock.token) {
+      await fs.promises.unlink(lock.lockFile);
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      console.warn('[unifi] No se pudo liberar el lock compartido:', err?.message || err);
+    }
+  }
+}
+
+export async function withUnifiPadLock(task) {
+  const lock = await acquirePadLock();
+  const heartbeat = setInterval(() => void refreshPadLock(lock), PAD_LOCK_HEARTBEAT_MS);
+  heartbeat.unref?.();
+  try {
+    return await task();
+  } finally {
+    clearInterval(heartbeat);
+    await releasePadLock(lock);
+  }
+}
+
 async function runScanToPad({ dryRun = false } = {}) {
-  const { inventory: inv, failedCategories } = await buildInventory();
-  const failedKinds = new Set(failedCategories.map((failure) => failure.kind));
+  const { inventory: inv, failedCategories, emptyCategories } = await buildInventory();
   const r = await listItems(COLLECTION);
   if (!r.ok) {
     return { ok: false, error: r.error };
@@ -233,6 +331,20 @@ async function runScanToPad({ dryRun = false } = {}) {
       existingByUid.set(uid, item);
     }
   }
+
+  for (const empty of emptyCategories) {
+    const hadPresentItems = existingItems.some((item) => {
+      const fields = parseFields(item);
+      return fields.kind === empty.kind && fields.status !== 'retirado';
+    });
+    if (hadPresentItems) {
+      failedCategories.push({
+        ...empty,
+        error: 'la API respondió 200 sin datos; se preservan los ítems presentes',
+      });
+    }
+  }
+  const failedKinds = new Set(failedCategories.map((failure) => failure.kind));
 
   const now = new Date().toISOString();
   const seen = new Set(inv.map((entry) => entry.uid));
@@ -455,7 +567,7 @@ export async function scanToPad(options = {}) {
     return scanInFlight;
   }
 
-  scanInFlight = runScanToPad(options);
+  scanInFlight = withUnifiPadLock(() => runScanToPad(options));
   try {
     return await scanInFlight;
   } finally {

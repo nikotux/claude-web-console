@@ -20,8 +20,8 @@ ocurre fuera de la sala en un runner desacoplado.
   `getOp`, `listOpIds`, `resolveOptions`, `validateParams` y
   `CATALOG_CONTRACT_VERSION`.
 - `store.js` — expedientes atómicos en `<dataDir>/visados/<id>.json`, máquina de
-  ocho estados (`pendiente`, `aprobada`, `ejecutando`, `ejecutada`, `fallida`,
-  `rechazada`, `caducada`, `cancelada`), huella sha256 y TTL.
+  ocho estados, RMW serializado por `<id>.json.lock`, huella HMAC que cubre
+  operación + sala + solicitante + aprobador, y TTL.
 - `index.js` — endpoints HTTP, gates de participante/dueño/autoridad y spawn
   desacoplado del runner. También sirve las seis lecturas acotadas que necesita
   el formulario (`estado`, `refresh`, `preview`, lista/detalle de entornos y ramas).
@@ -72,12 +72,9 @@ verbo, argumento u orden ejecutable por fuera de ellos.
 - `transicionar(...)` hacia `aprobada` exige `aprobador.userId` Y
   `aprobador.nombre`, ambos strings no vacíos. El código
   `aprobador_requerido` no distingue cuál de los dos falta.
-- El runner renueva `latidoAt` y su lock `<id>.lock` cada 30 s; los listados
-  relanzan aprobaciones sin inicio tras 2 min y `caducarEjecutandoVencidas()`
-  solo falla una ejecución sin actividad durante 20 min. El hijo es
-  host-authority (Ley 3 bis) y recibe el entorno completo porque las operaciones
-  de Tolkien dependen de la configuración del `.env`; no introducir una
-  allowlist sin inventariar antes las variables que consume cada `op*`.
+- El runner renueva `latidoAt` y su lock `<id>.lock` cada 30 s; revalida dueño y
+  autoridad actuales, y recibe solo una allowlist inventariada (incluidos
+  `SSH_AUTH_SOCK`, config Tolkien/DB y el entorno de `systemctl --user`).
 - La IA de la sala NO tiene tool para emitir peticiones: las emite una persona
   desde el formulario. Darle esa tool permitiría que un aporte con instrucciones
   incrustadas generara peticiones pre-armadas.

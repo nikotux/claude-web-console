@@ -52,7 +52,7 @@ Cada snapshot personal conserva tres relojes distintos: `generatedAt` es cuándo
 
 ## Privacidad y reglas
 
-- El owner siempre es `principalOf(req).username || hostUser()`. Query y body nunca deciden usuario.
+- Todos los endpoints exigen un principal autenticado con `username`; si falta responden 401, sin fallback al host. Query y body nunca deciden usuario.
 - `me.json` puede contener PRs, títulos, impacto y medallas: jamás se mezcla con otro dueño ni se sirve en arena.
 - Arena persiste y sirve solo `playerId` opaco, nombre visible, iniciales y métricas agregadas; no expone username, login GitHub, títulos ni URLs de PR. `isMe` se agrega al servir comparando `playerId`, nunca por ranking.
 - Que la arena muestre los nombres visibles de colegas es intencional; son parte del contrato público de la competencia, a diferencia del username y login GitHub.

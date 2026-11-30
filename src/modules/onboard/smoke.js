@@ -11,7 +11,6 @@ import pty from 'node-pty';
 import { config } from '../../core/config.js';
 import { PAD_DEFAULT_URL } from '../../core/pad-url.js';
 import {
-  readUserOauthToken,
   readUserPadToken,
   sanitizeUserId,
   userClaudeDir,
@@ -19,10 +18,14 @@ import {
   userRunnerEnv,
   userWorkspace,
 } from '../../core/user-space.js';
+import { resolveClaudeCredential } from '../../core/sponsorship.js';
+import { hasClaudeAccountCreds } from './capabilities.js';
 
 const COMMAND_MAX_BUFFER = 1024 * 1024;
 const PAD_URL = PAD_DEFAULT_URL;
 const TOLKIEN_JOBS_DIR = path.join(config.home, '.cwc-data', 'tolkien-setup');
+const SMOKE_COOLDOWN_MS = 10_000;
+const smokeRuns = new Map();
 
 function result(id, labelEs, status, detail, fixHint = null) {
   return { id, labelEs, status, detail, fixHint };
@@ -115,8 +118,9 @@ function curlProbeConfig(url, headers) {
 }
 
 function readClaudeCredential(user) {
-  const setupToken = readUserOauthToken(user);
-  if (setupToken) return setupToken;
+  const resolved = resolveClaudeCredential(user).token;
+  if (resolved) return resolved;
+  if (!hasClaudeAccountCreds(user)) return null;
   try {
     const credentials = JSON.parse(
       fs.readFileSync(path.join(userClaudeDir(user), '.credentials.json'), 'utf8'),
@@ -410,11 +414,24 @@ async function checkTolkien(user) {
 
 export async function runSmokeChecks(user) {
   const id = sanitizeUserId(user);
-  return Promise.all([
+  const cached = smokeRuns.get(id);
+  if (cached?.promise) return cached.promise;
+  if (cached?.result && Date.now() - cached.completedAt < SMOKE_COOLDOWN_MS) return cached.result;
+
+  const entry = { promise: null, result: null, completedAt: 0 };
+  entry.promise = Promise.all([
     checkChat(id),
     checkTerminal(id),
     checkMcp(id),
     checkPad(id),
     checkTolkien(id),
-  ]);
+  ]).then((checks) => {
+    entry.result = checks;
+    entry.completedAt = Date.now();
+    return checks;
+  }).finally(() => {
+    entry.promise = null;
+  });
+  smokeRuns.set(id, entry);
+  return entry.promise;
 }

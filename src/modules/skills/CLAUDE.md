@@ -26,17 +26,16 @@ Una skill `catalog` que necesite invocar un CLI de `bin/` debe hacerlo con
 contiene el repo) ni con una ruta absoluta al HOME del host (rompe la convención
 de skill compartible). `tkt` es el caso vivo de esta regla.
 
-GET `/api/skills` calcula el catálogo y sus hashes una sola vez por request y
-lo comparte entre la reconciliación de defaults y el estado del catálogo. El
-estado INSTALADO se lee siempre fresco después de reconciliar, porque ese paso
-puede haber instalado skills nuevas.
+GET `/api/skills` reutiliza el catálogo y sus hashes mientras no cambie el
+fingerprint barato del árbol fuente; el estado INSTALADO se lee siempre fresco
+después de reconciliar, porque ese paso puede haber instalado skills nuevas.
 
 Cada GET `/api/skills` reconcilia los defaults nuevos antes del censo. El ledger
 per-usuario `<scope.dataDir>/skills-defaults-offered.json` recuerda cuáles ya se
 ofrecieron: una skill desinstalada deliberadamente NO se reinstala. Una colisión
 con una skill propia también queda ofrecida (nunca se pisa); un fallo de I/O no,
-para reintentarlo en la próxima carga. El alta usa la misma reconciliación y el
-mismo ledger mediante `installDefaults()`.
+para reintentarlo en la próxima carga. Un ledger corrupto pausa la reconciliación
+sin reinstalar defaults. El alta usa el mismo ledger mediante `installDefaults()`.
 
 POST `/api/skills/install` `{dirName}` copia la skill al
 `<scope.claudeDir>/skills/<dirName>/`; POST `/api/skills/uninstall` `{dirName}`
@@ -45,7 +44,8 @@ whitelist estricta y confinan la ruta a `scope.claudeDir/skills`. La instalació
 deja `.cwc-catalog.json` (mode 600, escritura atómica) con origen
 `console-catalog`, nombre, hash y fecha. Un directorio sin ese marcador, con
 marcador inválido o con otro origen es una skill propia del usuario: el catálogo
-NUNCA la pisa ni la borra. La copia tampoco sigue symlinks. La validación
+NUNCA la pisa ni la borra; una copia marcada puede desinstalarse aunque su fuente
+ya no figure en el catálogo. La copia tampoco sigue symlinks. La validación
 responde 400, una skill ausente 404 y una colisión con contenido propio 409;
 un fallo inesperado de instalación o desinstalación
 responde 500 porque indica infraestructura rota.

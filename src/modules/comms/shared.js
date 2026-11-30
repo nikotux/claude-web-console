@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import fss from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeJsonAtomic } from '../../core/atomic-write.js';
+import { writeFileAtomic, writeJsonAtomic } from '../../core/atomic-write.js';
 import { config } from '../../core/config.js';
 
 // COMMS es deliberadamente HOST-ONLY: estas rutas no aceptan owner y siempre
@@ -97,12 +97,20 @@ function readJsonl(file) {
 function appendJsonl(file, obj) {
   try {
     fss.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    let raw = '';
-    try { raw = fss.readFileSync(file, 'utf8'); } catch { /* no existe aún */ }
-    const t = raw.trim();
-    if (t && t[0] === '{' && /"entries"\s*:/.test(t)) { // migración one-time del formato viejo
+    // Solo inspeccionamos el encabezado: tanto el wrapper viejo como JSONL
+    // empiezan con `{`, así que hacen falta unos pocos bytes para distinguir
+    // `{"entries":...}` sin releer un ledger potencialmente grande en cada append.
+    let legacy = false; let fd = null;
+    try {
+      fd = fss.openSync(file, 'r');
+      const prefix = Buffer.alloc(24);
+      const bytes = fss.readSync(fd, prefix, 0, prefix.length, 0);
+      legacy = bytes > 0 && prefix[0] === 0x7b && /^\{"entries"\s*:/.test(prefix.subarray(0, bytes).toString('utf8'));
+    } catch { /* no existe aún */ }
+    finally { if (fd !== null) { try { fss.closeSync(fd); } catch { /* noop */ } } }
+    if (legacy) { // migración one-time del formato viejo
       const prev = readJsonl(file);
-      fss.writeFileSync(file, prev.map((e) => JSON.stringify(e)).join('\n') + (prev.length ? '\n' : ''), { mode: 0o600 });
+      writeFileAtomic(file, prev.map((e) => JSON.stringify(e)).join('\n') + (prev.length ? '\n' : ''), { mode: 0o600 });
     }
     fss.appendFileSync(file, `${JSON.stringify(obj)}\n`, { mode: 0o600 });
   } catch (err) { console.error('[comms] appendJsonl:', err?.message); }
@@ -292,6 +300,14 @@ export function setOverride(threadId, patch) {
 function normThread(t) {
   const messages = (t.messages || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const last = messages[messages.length - 1] || null;
+  // GitHub marca explícitamente fromMe porque el hilo puede incluir bots u otros
+  // reviewers. Para awaitingReply importa el último intercambio mío/contacto,
+  // no el comentario posterior de un tercero. Las otras fuentes conservan su
+  // semántica histórica (fromContact:false = mío).
+  const hasFromMe = messages.some((m) => typeof m.fromMe === 'boolean');
+  const lastConversation = hasFromMe
+    ? messages.findLast((m) => m.fromMe || m.fromContact) || null
+    : last;
   return {
     id: t.id,
     contactId: t.contactId,
@@ -304,7 +320,8 @@ function normThread(t) {
     chatId: t.chatId || null,
     messages,
     lastTs: last ? last.ts : (t.lastTs || t.ts || 0),
-    lastFromContact: last ? !!last.fromContact : false,
+    lastFromContact: lastConversation ? !!lastConversation.fromContact : false,
+    lastFromMe: lastConversation ? (hasFromMe ? !!lastConversation.fromMe : !lastConversation.fromContact) : false,
   };
 }
 
@@ -357,7 +374,7 @@ export function buildIndex() {
       project: ov.project || t.project || null,
       archived,
       newFromContact: !archived && hasMsgs && t.lastFromContact && t.lastTs > seenTs,
-      awaitingReply: !archived && hasMsgs && !t.lastFromContact,
+      awaitingReply: !archived && hasMsgs && t.lastFromMe,
     });
   }
   threads.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));

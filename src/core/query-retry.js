@@ -6,9 +6,11 @@ export const RETRY_BACKOFF_MS = 15000;
 export const MAX_RETRIES = 3;
 
 export function isRateLimit(err) {
-  return /429|rate.?limit|overloaded|too many requests|529|503/.test(
-    String(err?.message || err).toLowerCase(),
-  );
+  const statusMatch = [err?.status, err?.statusCode]
+    .some((value) => [429, 503, 529].includes(Number(value)));
+  if (statusMatch) return true;
+  return /\b(?:429|503|529)\b|rate[\s_-]*limit|overloaded|too many requests/i
+    .test(String(err?.message || err));
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

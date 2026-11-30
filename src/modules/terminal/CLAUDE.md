@@ -68,7 +68,9 @@
   que el diseño multi-tenant descartó a propósito; BUG-2105 no cierra ese riesgo.
 - El `owner` de una sesión `cwc-*` se PERSISTE en `session-owners.json` (raíz del
   repo, helpers en `core/session-names.js`): `create()` lo guarda tras el spawn
-  OK y `rehydrate()` lo restaura tras un reinicio de Node. Sin eso la tmux
+  OK y `rehydrate()` lo restaura tras un reinicio de Node; los wrappers
+  `attachSpec` no se rehidratan ni persisten owner. Al terminar, la sesión queda
+  listable 60 s y luego se purgan su buffer y su entrada de owner. Sin eso la tmux
   sobrevive pero su dueño no-admin deja de verla, porque `list(principal)`
   filtra por `owner`. FAIL-CLOSED: sin entrada en el mapa, `owner=null` ⇒ solo
   quien tiene `oversight` la ve; nunca se adivina un dueño.

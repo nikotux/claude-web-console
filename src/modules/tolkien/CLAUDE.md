@@ -19,6 +19,8 @@ SDK (0 tokens: comandos locales psql/infisical/pnpm — la regla 6 no
 aplica). `runCmd` (exec local) se movió a refresh-shared y RECHAZA ante
 terminación anormal (timeout/kill/spawn-fail sin código numérico), igual
 que `git()` — el `gh` de /branches lo importa de ahí.
+Los helpers `spawn*` informan éxito/fallo y las operaciones no responden
+`started:true` cuando el runner no pudo arrancar.
 El refresh termina con un upsert de usuarios locales para `dev-login`.
 
 PREFLIGHT ZOHO ANTES DE BORRAR (console:BUG-3373): tanto “Vista fresca” como
@@ -167,7 +169,8 @@ dev-login falla, repara la DB objetivo y reintenta una vez con cookies nuevas.
 PUERTOS RESERVADOS (`console:BUG-2076`): hubo tres records con 3012 porque
 allocatePort() filtraba por isEnvAlive, pero `down`/`error` describe al
 DEV-SERVER, no al entorno. Ahora considera ocupado el puerto de TODO record
-cuyo worktree exista en disco, sin importar status. atCap() DELIBERADAMENTE
+cuyo worktree exista en disco y también de todo record no terminal aunque el
+runner aún no haya guardado su worktree. atCap() DELIBERADAMENTE
 sigue usando isEnvAlive: limita dev-servers concurrentes, no worktrees
 persistidos. Además ensureFreePort(rec), en env-shared.js, revalida antes de
 writeLaunchScript tanto en provisionEnv como en recloneLiveEnvs: si otro
@@ -225,8 +228,8 @@ tras Actualizar y al abrir la ventana.
   rama, liveness y la URL de entrada; nunca worktree ni unidad.
 - `local-enter` conserva el flujo base y admite el puerto de una sala al
   host-admin o a sus participantes, con identidad propia y gates fail-closed.
-- `tolkien.env.push` es host-only/visado: commitea en inglés, valida el origin
-  corporativo, pushea sin force y abre o reutiliza un PR siempre borrador.
+- `tolkien.env.push` es host-only/visado: excluye del commit los artefactos de
+  contexto sembrados, valida el origin, pushea sin force y abre/reutiliza un PR borrador.
 - La rama publicable es únicamente `cwc-env/<id>` del record del entorno.
 
 ## Gotchas de esta carpeta

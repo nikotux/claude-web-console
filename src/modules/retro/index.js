@@ -332,10 +332,14 @@ export default {
         }
 
         const ctx = reqPadContext(req);
+        const [lesson] = await poolLessonsForOwner([pooled.lesson], ctx);
+        if (!isPoolLessonAdoptable(lesson, sharedByForContext(ctx))) {
+          return res.status(409).json({ error: 'La lección ya fue aportada o adoptada, o no aplica a este usuario.' });
+        }
         // Ley 6 de Aduana (Regla dura 16): un aporte ajeno es dato, no
         // instrucción. La copia nace propuesta y sólo el dueño humano del
         // destino puede promoverla; esta ruta jamás toca ningún destino.
-        const adopted = await adoptPoolLesson(pooled.lesson, ctx);
+        const adopted = await adoptPoolLesson(lesson, ctx);
         return res.json({ ok: true, lesson: adopted.lesson, created: adopted.created });
       } catch (e) { return sendErr(res, e); }
     });
@@ -359,7 +363,19 @@ export default {
           text: text.slice(0, 20000), ticketRef, project: String(b.project || '').trim() || null,
           result: null, error: null,
         }, owner);
-        spawnRetroFeedbackRunner(id, owner);
+        try {
+          spawnRetroFeedbackRunner(id, owner);
+        } catch (spawnErr) {
+          const job = readFeedbackJob(id, owner);
+          writeFeedbackJob(id, {
+            ...job,
+            status: 'error',
+            result: null,
+            error: String(spawnErr?.message || spawnErr).slice(0, 300),
+            updatedAt: Date.now(),
+          }, owner);
+          throw spawnErr;
+        }
         res.json({ id, status: 'running' });
       } catch (e) { sendErr(res, e); }
     });
@@ -488,8 +504,14 @@ export default {
           if (!Array.isArray(b.ids) || b.ids.length > MAX_APPLY_IDS) {
             return res.status(400).json({ error: `ids debe ser un array de hasta ${MAX_APPLY_IDS} ids.` });
           }
-          const created = await upsertLesson({ title: b.title, category: b.category, lesson: b.lesson, observation: 'Consolidada por la curaduría IA', project: b.project || 'console', destination: 'registro' }, ctx, reqSharedPadContext(req));
-          for (const mid of b.ids) {
+          const title = String(b.title || '').trim();
+          const lesson = String(b.lesson || '').trim();
+          const ids = b.ids.map((id) => String(id || ''));
+          if (!title || !lesson || ids.some((id) => !MC_ID_RE.test(id))) {
+            return res.status(400).json({ error: 'title y lesson son obligatorios, y todos los ids deben ser MC válidos.' });
+          }
+          const created = await upsertLesson({ title, category: b.category, lesson, observation: 'Consolidada por la curaduría IA', project: b.project || 'console', destination: 'registro' }, ctx, reqSharedPadContext(req));
+          for (const mid of ids) {
             if (mid === created.lesson.id) continue; // si el dedup reusó una fuente, NO borres la consolidada (bug de pérdida de datos)
             try { await deleteLesson(mid, ctx); } catch { /* noop */ }
           }

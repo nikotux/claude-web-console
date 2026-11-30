@@ -137,7 +137,7 @@ async function buildUsageMap(names) {
   const map = {};
   for (const n of names) map[n] = [];
   if (!names.length) return map;
-  const pattern = `(from ['"]|require\\(['"])(${names.map(escapeRe).join('|')})`;
+  const pattern = `(from ['"]|require\\(['"])(${names.map(escapeRe).join('|')})(['"]|/)`;
   const r = await run('grep', ['-rlE', pattern, 'src', 'bin', 'public/js'], { timeout: 20_000 });
   const files = r.stdout.split('\n').filter(Boolean).slice(0, 300);
   for (const file of files) {
@@ -145,7 +145,7 @@ async function buildUsageMap(names) {
     try { content = fs.readFileSync(path.join(ROOT, file), 'utf8'); } catch { continue; }
     for (const n of names) {
       if (map[n].length >= 6) continue;
-      if (new RegExp(`(from ['"]|require\\(['"])${escapeRe(n)}`).test(content)) map[n].push(file);
+      if (new RegExp(`(from ['"]|require\\(['"])${escapeRe(n)}(['"]|/)`).test(content)) map[n].push(file);
     }
   }
   return map;
@@ -270,7 +270,10 @@ async function censusNpm() {
   const meta = av.metadata?.vulnerabilities || {};
   const errors = [];
   if (outdated.failed || (!outdated.ok && !parsedOutdated)) errors.push('npm outdated falló');
-  if (audit.failed || (!audit.ok && !parsedAudit)) errors.push('npm audit falló');
+  const auditInvalid = !parsedAudit || parsedAudit.error
+    || typeof parsedAudit.vulnerabilities !== 'object'
+    || typeof parsedAudit.metadata !== 'object';
+  if (audit.failed || auditInvalid) errors.push('npm audit falló');
   return { libs, vulns, vulnCounts: meta, error: errors.join('; ') || null };
 }
 

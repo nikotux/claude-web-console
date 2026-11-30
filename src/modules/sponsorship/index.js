@@ -12,8 +12,8 @@
 //   POST /api/sponsorship/admin/assign   -> admin asigna { username, sponsor? }
 //   POST /api/sponsorship/admin/release  -> admin suelta { username }
 //   GET  /api/sponsorship/admin/overview -> admin lista estado y sponsors aptos
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,6 @@ import {
 import { withLocalUsage } from '../tokens/index.js';
 
 const DEFAULT_WARN_USD = 10;
-const LEGACY_JOBS_DIR = path.join(os.homedir(), '.cwc-data', 'sponsor-token-jobs');
 const RUNNER = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   '..', '..', '..', 'bin', 'cwc-sponsor-token-runner.js',
@@ -73,12 +72,31 @@ function locateJob(username) {
   const dir = jobsDirFor(user);
   const { job } = jobPaths(dir, user);
   if (fs.existsSync(job)) return { dir, job: readJobFile(job) };
-
-  const legacyJob = jobPaths(LEGACY_JOBS_DIR, user).job;
-  if (fs.existsSync(legacyJob)) {
-    return { dir: LEGACY_JOBS_DIR, job: readJobFile(legacyJob) };
-  }
   return { dir, job: { status: 'idle' } };
+}
+
+function jobSnapshot(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const stat = fs.fstatSync(fd);
+    const content = fs.readFileSync(fd, 'utf8');
+    let job;
+    try { job = JSON.parse(content); } catch { job = { status: 'idle' }; }
+    return { content, ino: stat.ino, mtimeMs: stat.mtimeMs, job };
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function sameSnapshot(left, right) {
+  return !!left && !!right
+    && left.ino === right.ino
+    && left.mtimeMs === right.mtimeMs
+    && left.content === right.content;
 }
 
 function jobAlive(job) {
@@ -105,6 +123,23 @@ function publicJob(job) {
     note: job?.note || null,
     error: job?.error || null,
   };
+}
+
+function statusFor(err) {
+  if (err?.badRequest) return 400;
+  if (err?.conflict) return 409;
+  if (err?.notFound) return 404;
+  return 500;
+}
+
+function writeReservationError(file, reservation, user, message) {
+  const job = readJobFile(file);
+  if (job.reservation !== reservation || job.status !== 'starting') return;
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ status: 'error', error: message, user, ts: Date.now() }),
+    { mode: 0o600 },
+  );
 }
 
 function unlinkIfExists(file) {
@@ -160,6 +195,7 @@ export default {
 
     r.post('/token/start', (req, res) => {
       let reservedJobFile = null;
+      let reservedReservation = null;
       let reservedUser = null;
       try {
         const username = principalUsername(req, res);
@@ -168,35 +204,47 @@ export default {
         try { user = safeUser(username); } catch {
           return res.status(400).json({ error: 'Usuario inválido.' });
         }
-        const current = locateJob(user).job;
-        if (jobAlive(current)) {
-          return res.json({ ...publicJob(current), alreadyRunning: true });
-        }
-
         const dir = jobsDirFor(user);
         const paths = jobPaths(dir, user);
-        const legacyPaths = jobPaths(LEGACY_JOBS_DIR, user);
-        unlinkIfExists(paths.code);
-        unlinkIfExists(paths.job);
-        unlinkIfExists(paths.cancel);
-        unlinkIfExists(legacyPaths.code);
-        unlinkIfExists(legacyPaths.cancel);
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-        let fd;
-        try {
-          fd = fs.openSync(paths.job, 'wx', 0o600);
-          reservedJobFile = paths.job;
-          reservedUser = user;
-          fs.writeFileSync(fd, JSON.stringify({ status: 'starting', user, ts: Date.now() }));
-        } catch (err) {
-          if (err?.code === 'EEXIST') {
-            return res.json({ status: 'starting', alreadyRunning: true });
+        const reservation = randomUUID();
+        let reserved = false;
+        for (let attempt = 0; attempt < 2 && !reserved; attempt += 1) {
+          let fd;
+          try {
+            fd = fs.openSync(paths.job, 'wx', 0o600);
+            reservedJobFile = paths.job;
+            reservedReservation = reservation;
+            reservedUser = user;
+            fs.writeFileSync(
+              fd,
+              JSON.stringify({ status: 'starting', user, reservation, ts: Date.now() }),
+            );
+            reserved = true;
+          } catch (err) {
+            if (err?.code !== 'EEXIST') throw err;
+            const snapshot = jobSnapshot(paths.job);
+            if (!snapshot) continue;
+            if (jobAlive(snapshot.job)) {
+              return res.json({ ...publicJob(snapshot.job), alreadyRunning: true });
+            }
+            if (attempt > 0) {
+              return res.json({ ...publicJob(snapshot.job), alreadyRunning: true });
+            }
+            const latest = jobSnapshot(paths.job);
+            if (!sameSnapshot(snapshot, latest)) {
+              return res.json({ ...publicJob(latest?.job), alreadyRunning: true });
+            }
+            unlinkIfExists(paths.job);
+          } finally {
+            if (fd !== undefined) fs.closeSync(fd);
           }
-          throw err;
-        } finally {
-          if (fd !== undefined) fs.closeSync(fd);
         }
+        if (!reserved) return res.json({ status: 'starting', alreadyRunning: true });
+
+        unlinkIfExists(paths.code);
+        unlinkIfExists(paths.cancel);
 
         const child = spawn(process.execPath, [RUNNER, '--user', user], {
           detached: true,
@@ -204,43 +252,35 @@ export default {
         });
         child.on('error', (err) => {
           try {
-            const job = readJobFile(paths.job);
-            if (job.pid && job.pid !== child.pid) return;
-            fs.writeFileSync(
+            writeReservationError(
               paths.job,
-              JSON.stringify({
-                status: 'error',
-                error: 'No se pudo lanzar el runner: ' + err.message,
-                user,
-                ts: Date.now(),
-              }),
-              { mode: 0o600 },
+              reservation,
+              user,
+              'No se pudo lanzar el runner: ' + err.message,
             );
           } catch { /* el error de spawn nunca puede tumbar el server */ }
         });
         child.unref();
 
-        const state = child.pid
-          ? { status: 'starting', user, pid: child.pid, ts: Date.now() }
-          : { status: 'error', error: 'No se pudo lanzar el runner.', user, ts: Date.now() };
-        fs.writeFileSync(paths.job, JSON.stringify(state), { mode: 0o600 });
+        const job = readJobFile(paths.job);
+        if (child.pid && job.reservation === reservation && job.status === 'starting' && !job.pid) {
+          fs.writeFileSync(paths.job, JSON.stringify({ ...job, pid: child.pid }), { mode: 0o600 });
+        } else if (!child.pid) {
+          writeReservationError(paths.job, reservation, user, 'No se pudo lanzar el runner.');
+        }
         res.json({ status: 'starting' });
       } catch (err) {
-        if (reservedJobFile) {
+        if (reservedJobFile && reservedReservation) {
           try {
-            fs.writeFileSync(
+            writeReservationError(
               reservedJobFile,
-              JSON.stringify({
-                status: 'error',
-                error: err.message || 'No se pudo iniciar la generación del token.',
-                user: reservedUser,
-                ts: Date.now(),
-              }),
-              { mode: 0o600 },
+              reservedReservation,
+              reservedUser,
+              err.message || 'No se pudo iniciar la generación del token.',
             );
           } catch { /* best-effort después de reservar */ }
         }
-        res.status(500).json({ error: err.message || 'No se pudo iniciar la generación del token.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo iniciar la generación del token.' });
       }
     });
 
@@ -261,7 +301,7 @@ export default {
           ready: sponsorTokenReady(user),
         });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudo consultar la generación del token.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo consultar la generación del token.' });
       }
     });
 
@@ -288,7 +328,7 @@ export default {
         fs.writeFileSync(jobPaths(dir, user).code, code, { mode: 0o600 });
         res.json({ ok: true });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudo guardar el código.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo guardar el código.' });
       }
     });
 
@@ -301,6 +341,7 @@ export default {
           return res.status(400).json({ error: 'Usuario inválido.' });
         }
         const { dir, job } = locateJob(user);
+        if (job.status === 'done') return res.json({ ok: true });
         const paths = jobPaths(dir, user);
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         fs.writeFileSync(paths.cancel, String(Date.now()), { mode: 0o600 });
@@ -315,7 +356,7 @@ export default {
         );
         res.json({ ok: true });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudo cancelar la generación del token.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo cancelar la generación del token.' });
       }
     });
 
@@ -331,7 +372,7 @@ export default {
           .map((user) => ({ username: user.username }));
         res.json({ candidates });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudieron listar los candidatos.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudieron listar los candidatos.' });
       }
     });
 
@@ -350,7 +391,7 @@ export default {
           sponsored,
         });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudo consultar el patrocinio.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo consultar el patrocinio.' });
       }
     });
 
@@ -362,9 +403,8 @@ export default {
 
       try {
         const user = listUsers().find((item) => item.username === target);
-        if (!user) return res.status(400).json({ error: 'El usuario a adoptar no existe.' });
-        if (user.sponsorshipState !== 'awaiting-sponsor') {
-          return res.status(400).json({ error: 'Ese usuario no está esperando sponsor y no puede ser adoptado.' });
+        if (!user || user.sponsorshipState !== 'awaiting-sponsor') {
+          return res.status(400).json({ error: 'Ese usuario no está disponible para adopción.' });
         }
         if (target === principal) {
           return res.status(400).json({ error: 'No puedes patrocinarte a ti mismo.' });
@@ -381,7 +421,7 @@ export default {
         setUserSponsor(target, principal);
         res.json({ ok: true, username: target });
       } catch (err) {
-        res.status(err.badRequest ? 400 : 500).json({ error: err.message });
+        res.status(statusFor(err)).json({ error: err.message });
       }
     });
 
@@ -399,7 +439,7 @@ export default {
         setAwaitingSponsor(target);
         res.json({ ok: true, username: target, sponsorshipState: 'awaiting-sponsor' });
       } catch (err) {
-        res.status(err.badRequest ? 400 : 500).json({ error: err.message });
+        res.status(statusFor(err)).json({ error: err.message });
       }
     });
 
@@ -408,6 +448,9 @@ export default {
 
       const target = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       if (!target) return res.status(400).json({ error: 'username debe ser un string no vacío.' });
+      if (!listUsers().some((user) => user.username === target)) {
+        return res.status(404).json({ error: 'Usuario inexistente.' });
+      }
 
       const requestedSponsor = req.body?.sponsor;
       let sponsor;
@@ -451,7 +494,7 @@ export default {
           sponsor: user.sponsor,
         });
       } catch (err) {
-        res.status(err.badRequest ? 400 : 500).json({ error: err.message });
+        res.status(statusFor(err)).json({ error: err.message });
       }
     });
 
@@ -460,6 +503,9 @@ export default {
 
       const target = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       if (!target) return res.status(400).json({ error: 'username debe ser un string no vacío.' });
+      if (!listUsers().some((user) => user.username === target)) {
+        return res.status(404).json({ error: 'Usuario inexistente.' });
+      }
 
       try {
         // Un usuario sponsored sin sponsor queda awaiting-sponsor y NO arranca:
@@ -474,7 +520,7 @@ export default {
           sponsor: user.sponsor,
         });
       } catch (err) {
-        res.status(err.badRequest ? 400 : 500).json({ error: err.message });
+        res.status(statusFor(err)).json({ error: err.message });
       }
     });
 
@@ -493,7 +539,7 @@ export default {
         }));
         res.json({ users });
       } catch (err) {
-        res.status(500).json({ error: err.message || 'No se pudo consultar el estado de patrocinio.' });
+        res.status(statusFor(err)).json({ error: err.message || 'No se pudo consultar el estado de patrocinio.' });
       }
     });
 

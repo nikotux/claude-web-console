@@ -87,7 +87,11 @@ export function makeResultStore({ file, tag, empty }) {
   const write = (data) => {
     try {
       writeJsonAtomic(file, data);
-    } catch (err) { console.error(`[${tag}] no pude escribir ${path.basename(file)}:`, err?.message); }
+      return true;
+    } catch (err) {
+      console.error(`[${tag}] no pude escribir ${path.basename(file)}:`, err?.message);
+      return false;
+    }
   };
   return { read, write };
 }

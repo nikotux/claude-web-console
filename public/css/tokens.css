@@ -33,6 +33,44 @@
          segundo acento de marca — solo barra/detalles del hablante IA) ===== */
   --cwc-accent-cool: #5b8fc7;
 
+  /* ===== Cabina (piel lite; valores propios sin duplicar colores en su CSS) ===== */
+  --cwc-cabina-bg-deep: #070911;
+  --cwc-cabina-stone-top: #101521;
+  --cwc-cabina-stone-bottom: #0c1017;
+  --cwc-cabina-stone-flat: #0f131d;
+  --cwc-cabina-edge-top: #39414f;
+  --cwc-cabina-hot: #f0946c;
+  --cwc-cabina-hot-lip: #f0a07e;
+  --cwc-cabina-hot-grad-top: #e2825f;
+  --cwc-cabina-hot-grad-bottom: #c96742;
+  --cwc-cabina-hot-hover-bottom: #d4744c;
+  --cwc-cabina-hot-edge: #a85536;
+  --cwc-cabina-working-top: #141520;
+  --cwc-cabina-working-mid: #171018;
+  --cwc-cabina-working-bottom: #20130d;
+  --cwc-cabina-heat-border: #6d4230;
+  --cwc-cabina-heat-border-top: #8a5238;
+  --cwc-cabina-heat-ink: #f3c0a6;
+  --cwc-cabina-warn-bg: #241d0e;
+  --cwc-cabina-warn-ink: #e8cf85;
+  --cwc-cabina-ink-bright: #f2f3f2;
+  --cwc-cabina-ink-soft: #e8e9e7;
+  --cwc-cabina-ridge: #12161f;
+  --cwc-cabina-chrome: #090c13;
+  --cwc-cabina-shade: #000;
+  --cwc-cabina-paper: #f0eee9;
+  --cwc-cabina-paper-ink: #1d1a17;
+  --cwc-cabina-paper-ink-strong: #241c17;
+  --cwc-cabina-paper-ink-soft: #4a443d;
+  --cwc-cabina-paper-rule: #d6d1c8;
+  --cwc-cabina-paper-rule-soft: #e2ded6;
+  --cwc-cabina-bench-bg: #0a0d14;
+  --cwc-cabina-diff-add-bg: #101f18;
+  --cwc-cabina-diff-add-ink: #93c795;
+  --cwc-cabina-diff-del-bg: #221317;
+  --cwc-cabina-diff-del-ink: #d99a9a;
+  --cwc-cabina-mute: #0c0f16;
+
   /* ===== Hitos de PR (señales sobrias, compartidas por consola y Cabina) ===== */
   --hito-ember: #c27a57;
   --hito-sage: #78917b;

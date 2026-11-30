@@ -74,7 +74,7 @@ export function spawnRetroEmailRunner(owner) {
   let logFd = null;
   try {
     logFd = fss.openSync(logFile, 'a');
-    const child = spawn(process.execPath, [RUNNER], {
+    const child = spawn(process.execPath, owner ? [RUNNER, owner] : [RUNNER], {
       detached: true, stdio: ['ignore', logFd, logFd],
       env: retroRunnerEnvFor(owner, { missingOauthMessage: 'Necesitás conectar tu cuenta de Claude para traer feedback del correo.' }),
     });

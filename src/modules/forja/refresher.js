@@ -18,6 +18,7 @@ const FULL_FETCH_LIMIT = 1000;
 const INCREMENTAL_FETCH_LIMIT = 50;
 const FETCH_CONCURRENCY = 3;
 const STALE_PROFILE_RETRY_MS = 15 * 60 * 1000;
+const MAX_PROFILE_RETRY_OWNERS = 500;
 
 let timer = null;
 let queueTail = Promise.resolve();
@@ -146,6 +147,17 @@ function githubProfileRetryDue(player, now) {
   return !retry || !sameLogin(retry.login, player.login) || now >= retry.at;
 }
 
+function setProfileRetry(owner, retry, now = Date.now()) {
+  for (const [storedOwner, storedRetry] of profileRetryAfterByOwner) {
+    if (!storedRetry || now >= storedRetry.at) profileRetryAfterByOwner.delete(storedOwner);
+  }
+  profileRetryAfterByOwner.delete(owner);
+  profileRetryAfterByOwner.set(owner, retry);
+  while (profileRetryAfterByOwner.size > MAX_PROFILE_RETRY_OWNERS) {
+    profileRetryAfterByOwner.delete(profileRetryAfterByOwner.keys().next().value);
+  }
+}
+
 async function runCycle({ onlyOwner = null } = {}) {
   let players = resolvePlayers();
   const profileNow = Date.now();
@@ -161,7 +173,7 @@ async function runCycle({ onlyOwner = null } = {}) {
       if (!result) continue;
       const action = githubProfileResultAction(result.profile);
       if (action.retryAt) {
-        profileRetryAfterByOwner.set(result.player.username, {
+        setProfileRetry(result.player.username, {
           login: result.player.login,
           at: action.retryAt,
         });

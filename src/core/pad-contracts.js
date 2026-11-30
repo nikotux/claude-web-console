@@ -163,7 +163,7 @@ function lessonGlobToRegExp(glob) {
       out += c;
     }
   }
-  return `${out}$`;
+  return `^${out}$`;
 }
 
 // Archivos del repo (rutas relativas con `/`) que matchean el glob. `null` si el

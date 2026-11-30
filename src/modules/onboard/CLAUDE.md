@@ -449,6 +449,10 @@ Tolkien MCP y skills sin esperar los trabajos diferidos. Tanto el wizard como
 el alta administrativa llaman esta única función para no mantener dos
 secuencias que deban evolucionar en paralelo.
 
+El alta rechaza usernames existentes —incluido el host— y `stepUser` exige que el estado persistido vincule usuario e invitación; `creds-code` admite reentrada consumida.
+`provisionNewUser` comparte la corrida en vuelo por usuario y `runSmokeChecks` suma dedup más cooldown de 10 s; la sonda Claude usa patrocinio y fallback de cuenta fail-closed.
+`GET /mail-scan/last` convierte fallos de lectura en JSON 500 y un estado parcial nuevo siempre nace con todos los pasos pendientes.
+
 Para credenciales Claude, `creds-start` spawnea el runner PTY. El runner llama
 `ensureUserSpace(USER)`, arma `userRunnerEnv(USER)` con HOME/CWC_DATA_DIR del
 inquilino, borra `CLAUDE_CODE_OAUTH_TOKEN` para forzar login fresco y corre

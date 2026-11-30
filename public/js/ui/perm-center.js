@@ -25,6 +25,7 @@ import { toolTypeIcon, isDestructiveCommand, buildAskQuestionBody } from '../mod
 // la respuesta del poll (fetch disparado antes del permiso) — no se borra por
 // sync hasta que madure; lo retiran cwc:perm-closed o un poll posterior.
 const SYNC_GRACE_MS = 12000;
+const MAX_VISIBLE_CARDS = 20;
 
 // Espejo de PERMISSION_TIMEOUT_MS (src/modules/chat/shared.js): el evento WS
 // instantáneo trae solo `ts`; el expiresAt exacto llega con el próximo poll
@@ -38,7 +39,16 @@ export function initPermCenter({ isChatActive, chatTitle, openChat }) {
   document.body.appendChild(stack);
 
   const items = new Map(); // `${chatId}:${permId}` -> { el, chatId, permId, expiresAt, addedAt, busy }
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'chat-toolchip cp-chip';
+  more.hidden = true;
   let ticker = null;
+  let firstOverflowChatId = null;
+
+  more.addEventListener('click', () => {
+    if (firstOverflowChatId) openChat(firstOverflowChatId);
+  });
 
   const keyOf = (chatId, permId) => `${chatId}:${permId}`;
 
@@ -196,12 +206,21 @@ export function initPermCenter({ isChatActive, chatTitle, openChat }) {
   // ===== Render / supresión / cuenta regresiva =====
   function render() {
     let visible = 0;
+    let overflow = 0;
+    firstOverflowChatId = null;
     for (const item of items.values()) {
-      const hide = isChatActive(item.chatId); // la tarjeta inline ya está a la vista
+      const active = isChatActive(item.chatId); // la tarjeta inline ya está a la vista
+      const hide = active || visible >= MAX_VISIBLE_CARDS;
       item.el.hidden = hide;
-      if (!hide) visible += 1;
+      if (!active && hide) {
+        overflow += 1;
+        firstOverflowChatId ||= item.chatId;
+      } else if (!hide) visible += 1;
     }
-    stack.hidden = visible === 0;
+    more.textContent = t('core.perm.more', '+{count} permisos más', { count: overflow });
+    more.hidden = overflow === 0;
+    stack.appendChild(more);
+    stack.hidden = visible === 0 && overflow === 0;
     if (items.size && !ticker) ticker = setInterval(tick, 1000);
     if (!items.size && ticker) { clearInterval(ticker); ticker = null; }
     tick();

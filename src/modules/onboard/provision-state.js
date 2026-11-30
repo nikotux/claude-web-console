@@ -50,16 +50,19 @@ export function readProvisionState(user) {
 }
 
 // Marca el arranque del provisioning de un alta: todos los pasos en pending.
-export function startProvision(user, steps = PROVISION_STEPS) {
+export function startProvision(user, steps = PROVISION_STEPS, { inviteId = null } = {}) {
   const file = filePath(user);
   if (!file) return null;
   const now = Date.now();
+  const previous = readProvisionState(user);
+  const registeredInvite = inviteId || previous?.inviteId || null;
   const state = {
     user,
     startedAt: now,
     ts: now,
     status: 'pending',
     steps: Object.fromEntries(steps.map((s) => [s, { status: 'pending', ts: now }])),
+    ...(registeredInvite ? { inviteId: registeredInvite } : {}),
   };
   try { writeJsonAtomic(file, state); } catch { /* best-effort: jamás puede romper el alta */ }
   return state;
@@ -71,15 +74,20 @@ export function startProvision(user, steps = PROVISION_STEPS) {
 export function markProvisionStep(user, step, status, error) {
   const file = filePath(user);
   if (!file) return null;
-  const state = readProvisionState(user) || { user, startedAt: Date.now(), steps: {} };
+  const now = Date.now();
+  const state = readProvisionState(user) || {
+    user,
+    startedAt: now,
+    steps: Object.fromEntries(PROVISION_STEPS.map((name) => [name, { status: 'pending', ts: now }])),
+  };
   state.steps = state.steps || {};
   state.steps[step] = {
     status,
-    ts: Date.now(),
+    ts: now,
     ...(error ? { error: sanitizeError(error) } : {}),
   };
   state.status = overallStatus(state.steps);
-  state.ts = Date.now();
+  state.ts = now;
   try { writeJsonAtomic(file, state); } catch { /* best-effort */ }
   return state;
 }

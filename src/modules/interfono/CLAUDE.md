@@ -66,6 +66,8 @@ descartado LO HABRÍA roto). bus.js está en el allowlist de `cross-world`
 DIFERIDO (más invasivo): 2b marcar mensajes entre-mundos · 2c broadcast
 por mundo (`all@tolkien`, exige el mundo del receptor en pendingFor) ·
 3b aviso automático al mover/archivar (necesita modelo de suscriptores).
+`/btw` entrega sus argumentos por stdin con heredoc citado: el mensaje no se
+expande en el shell. `/deliveries` reúne hasta `limit` eventos visibles por dueño.
 ENTREGA AL CHAT (2026-07-06, pedido del usuario: el chat visual es
 la superficie PRINCIPAL de trabajo, la TUI es backup): una TUI recibe
 el mensaje por un nudge send-keys que la despierta en vivo, pero un

@@ -25,6 +25,14 @@ const WORLD_RE = /^[a-z0-9_-]{1,40}$/i;
 const ITEM_KEY_RE = /^(chat:[A-Za-z0-9_-]{1,64}|tmux:[A-Za-z0-9_.-]{1,40}:[A-Za-z0-9_.-]{1,80})$/;
 const WORLD_CONTAINER_RE = /^world:[a-z0-9_-]{1,40}$/i;
 const FOLDER_CONTAINER_RE = /^folder:f_[0-9a-f]{10}$/;
+const KNOWN_WORLDS = new Set([
+  'claude-web-console',
+  'mi-espacio',
+  'tolkien',
+  '__aduana',
+  '__limbo',
+  '__otros',
+]);
 const MAX_FOLDERS = 50;
 const MAX_ITEMS = 2000;
 const MAX_ORDER_CONTAINERS = 100;
@@ -81,6 +89,11 @@ function validContainer(container) {
     && (WORLD_CONTAINER_RE.test(container) || FOLDER_CONTAINER_RE.test(container));
 }
 
+function knownWorldContainer(container) {
+  return WORLD_CONTAINER_RE.test(container)
+    && KNOWN_WORLDS.has(container.slice('world:'.length));
+}
+
 // El saneo es por ítem porque rechazar el documento entero convertiría un dato
 // dudoso en la pérdida total de la organización del usuario en la próxima escritura.
 function sanitizeStore(raw) {
@@ -131,12 +144,17 @@ function sanitizeStore(raw) {
   for (const [container, rawKeys] of orderEntries) {
     if (Object.keys(order).length >= MAX_ORDER_CONTAINERS) break;
     if (!validContainer(container) || !Array.isArray(rawKeys)) continue;
-    if (FOLDER_CONTAINER_RE.test(container) && !byId.has(container.slice('folder:'.length))) continue;
+    const folderId = FOLDER_CONTAINER_RE.test(container)
+      ? container.slice('folder:'.length)
+      : null;
+    if (folderId && !byId.has(folderId)) continue;
+    if (!folderId && !knownWorldContainer(container)) continue;
 
     const seenKeys = new Set();
     const keys = [];
     for (const key of rawKeys) {
       if (typeof key !== 'string' || !ITEM_KEY_RE.test(key) || seenKeys.has(key)) continue;
+      if (folderId && items[key] !== folderId) continue;
       seenKeys.add(key);
       keys.push(key);
       if (keys.length >= MAX_ORDER_KEYS) break;
@@ -185,7 +203,8 @@ function missing(res) {
   return res.status(404).json({ error: 'carpeta inexistente' });
 }
 
-function writeFailed(res) {
+function writeFailed(res, error) {
+  console.error('[folders] no se pudo guardar:', error);
   return res.status(500).json({ error: 'no se pudo guardar' });
 }
 
@@ -260,8 +279,8 @@ export default {
       try {
         saveStore(owner, store);
         return res.json({ folder });
-      } catch {
-        return writeFailed(res);
+      } catch (error) {
+        return writeFailed(res, error);
       }
     });
 
@@ -280,8 +299,8 @@ export default {
       try {
         saveStore(owner, store);
         return res.json({ folder });
-      } catch {
-        return writeFailed(res);
+      } catch (error) {
+        return writeFailed(res, error);
       }
     });
 
@@ -312,8 +331,8 @@ export default {
       try {
         saveStore(owner, store);
         return res.json({ ok: true, freed });
-      } catch {
-        return writeFailed(res);
+      } catch (error) {
+        return writeFailed(res, error);
       }
     });
 
@@ -340,8 +359,8 @@ export default {
       try {
         saveStore(owner, store);
         return res.json({ ok: true });
-      } catch {
-        return writeFailed(res);
+      } catch (error) {
+        return writeFailed(res, error);
       }
     });
 
@@ -362,26 +381,32 @@ export default {
       const state = requestStore(req, res);
       if (!state) return;
       const { owner, store } = state;
+      let acceptedKeys = keys;
       if (FOLDER_CONTAINER_RE.test(container)) {
         const folderId = container.slice('folder:'.length);
         if (!store.folders.some((folder) => folder.id === folderId)) return missing(res);
+        acceptedKeys = keys.filter((key) => store.items[key] === folderId);
+      } else if (!knownWorldContainer(container)) {
+        return invalid(res, 'mundo inválido');
       }
-      if (keys.length > 0
+      if (acceptedKeys.length > 0
         && !Object.prototype.hasOwnProperty.call(store.order, container)
         && Object.keys(store.order).length >= MAX_ORDER_CONTAINERS) {
         return invalid(res, 'demasiados contenedores');
       }
 
-      if (keys.length === 0) {
+      if (acceptedKeys.length === 0) {
         delete store.order[container];
       } else {
-        store.order[container] = keys;
+        // En world:* se conserva cualquier clave con formato válido: folders no
+        // conoce el mundo real del ítem y el orden parcial se comparte con Cabina.
+        store.order[container] = acceptedKeys;
       }
       try {
         saveStore(owner, store);
         return res.json({ ok: true });
-      } catch {
-        return writeFailed(res);
+      } catch (error) {
+        return writeFailed(res, error);
       }
     });
 

@@ -1,31 +1,31 @@
 /* Los tokens --cwc-* viven únicamente en tokens.css, que debe cargarse antes. */
 :root {
   /* ══ Agregados de la piel lite ══ */
-  --lite-bg-deep:#070911;
-  --lite-stone:linear-gradient(180deg,#101521 0%,#0c1017 100%);
-  --lite-stone-flat:#0f131d;
-  --lite-edge-top:#39414f;
-  --lite-vein:linear-gradient(90deg,transparent 0%,#d97757 45%,#f0a07e 55%,transparent 100%);
-  --lite-vein-cold:linear-gradient(90deg,transparent,#2a3040 50%,transparent);
-  --lite-hot:#f0946c;
-  --lite-heat-glow:0 0 0 1px rgba(217,119,87,.35),0 6px 26px -8px rgba(217,119,87,.45);
-  --lite-scrim:rgba(7,9,17,.78);
+  --lite-bg-deep:var(--cwc-cabina-bg-deep);
+  --lite-stone:linear-gradient(180deg,var(--cwc-cabina-stone-top) 0%,var(--cwc-cabina-stone-bottom) 100%);
+  --lite-stone-flat:var(--cwc-cabina-stone-flat);
+  --lite-edge-top:var(--cwc-cabina-edge-top);
+  --lite-vein:linear-gradient(90deg,transparent 0%,var(--cwc-accent) 45%,var(--cwc-cabina-hot-lip) 55%,transparent 100%);
+  --lite-vein-cold:linear-gradient(90deg,transparent,var(--cwc-border-strong) 50%,transparent);
+  --lite-hot:var(--cwc-cabina-hot);
+  --lite-heat-glow:0 0 0 1px color-mix(in srgb,var(--cwc-accent) 35%,transparent),0 6px 26px -8px color-mix(in srgb,var(--cwc-accent) 45%,transparent);
+  --lite-scrim:color-mix(in srgb,var(--cwc-cabina-bg-deep) 78%,transparent);
   --lite-space-y:clamp(12px,1vi,16px); --lite-space-y-lg:clamp(20px,1.5vi,28px);
   --lite-touch:44px; --lite-measure:clamp(64ch,calc(48ch + 10vi),78ch); --lite-row-h:clamp(68px,5vi,76px);
-  --lite-hot-grad:linear-gradient(180deg,#e2825f,#c96742);
-  --lite-hot-grad-hover:linear-gradient(180deg,#f0946c,#d4744c);
-  --lite-hot-edge:#a85536; --lite-hot-lip:#f0a07e;
-  --lite-heat-lift:0 8px 22px -12px rgba(217,119,87,.7);
-  --lite-row-working:linear-gradient(180deg,#141520 0%,#171018 60%,#20130d 100%);
-  --lite-heat-border:#6d4230; --lite-heat-border-top:#8a5238; --lite-heat-ink:#f3c0a6;
-  --lite-warn-bg:#241d0e; --lite-warn-ink:#e8cf85;
-  --lite-ink-bright:#f2f3f2; --lite-ink-soft:#e8e9e7;
-  --lite-ridge:#12161f;
-  --lite-ember-wash:radial-gradient(60% 100% at 42% 100%,rgba(217,119,87,.5) 0%,rgba(217,119,87,.12) 45%,transparent 72%);
-  --lite-ember-wash-soft:radial-gradient(55% 100% at 46% 100%,rgba(217,119,87,.34) 0%,rgba(217,119,87,.08) 48%,transparent 74%);
-  --lite-chrome:#090c13; --lite-shade:#000;
-  --lite-paper:#f0eee9; --lite-paper-ink:#1d1a17; --lite-paper-ink-strong:#241c17;
-  --lite-paper-ink-soft:#4a443d; --lite-paper-rule:#d6d1c8; --lite-paper-rule-soft:#e2ded6;
+  --lite-hot-grad:linear-gradient(180deg,var(--cwc-cabina-hot-grad-top),var(--cwc-cabina-hot-grad-bottom));
+  --lite-hot-grad-hover:linear-gradient(180deg,var(--cwc-cabina-hot),var(--cwc-cabina-hot-hover-bottom));
+  --lite-hot-edge:var(--cwc-cabina-hot-edge); --lite-hot-lip:var(--cwc-cabina-hot-lip);
+  --lite-heat-lift:0 8px 22px -12px color-mix(in srgb,var(--cwc-accent) 70%,transparent);
+  --lite-row-working:linear-gradient(180deg,var(--cwc-cabina-working-top) 0%,var(--cwc-cabina-working-mid) 60%,var(--cwc-cabina-working-bottom) 100%);
+  --lite-heat-border:var(--cwc-cabina-heat-border); --lite-heat-border-top:var(--cwc-cabina-heat-border-top); --lite-heat-ink:var(--cwc-cabina-heat-ink);
+  --lite-warn-bg:var(--cwc-cabina-warn-bg); --lite-warn-ink:var(--cwc-cabina-warn-ink);
+  --lite-ink-bright:var(--cwc-cabina-ink-bright); --lite-ink-soft:var(--cwc-cabina-ink-soft);
+  --lite-ridge:var(--cwc-cabina-ridge);
+  --lite-ember-wash:radial-gradient(60% 100% at 42% 100%,color-mix(in srgb,var(--cwc-accent) 50%,transparent) 0%,color-mix(in srgb,var(--cwc-accent) 12%,transparent) 45%,transparent 72%);
+  --lite-ember-wash-soft:radial-gradient(55% 100% at 46% 100%,color-mix(in srgb,var(--cwc-accent) 34%,transparent) 0%,color-mix(in srgb,var(--cwc-accent) 8%,transparent) 48%,transparent 74%);
+  --lite-chrome:var(--cwc-cabina-chrome); --lite-shade:var(--cwc-cabina-shade);
+  --lite-paper:var(--cwc-cabina-paper); --lite-paper-ink:var(--cwc-cabina-paper-ink); --lite-paper-ink-strong:var(--cwc-cabina-paper-ink-strong);
+  --lite-paper-ink-soft:var(--cwc-cabina-paper-ink-soft); --lite-paper-rule:var(--cwc-cabina-paper-rule); --lite-paper-rule-soft:var(--cwc-cabina-paper-rule-soft);
   /* ══ Nuevos en v2 ══ */
   --lite-rail-w:clamp(260px,19vi,320px);      /* mínimo legible, proporción fluida y tope compacto */
   --lite-panel-w:clamp(360px,38vi,600px);     /* ventana generosa sin volver a angostar el hilo */
@@ -34,11 +34,11 @@
   --lite-content-max:clamp(1200px,82vi,1760px); /* crece con el viewport y centra el diario en ultraanchos */
   --lite-main-pad-x:clamp(14px,3.2vi,56px);
   --lite-main-pad-y:clamp(24px,2.9vi,48px);
-  --lite-bench-bg:#0a0d14;                   /* el banco de ajustes: un paso MÁS oscuro que el riel, para que se hunda */
-  --lite-diff-add-bg:#101f18; --lite-diff-add-ink:#93c795;  /* diff: lo que entra (verde apagado, AA sobre su fondo) */
-  --lite-diff-del-bg:#221317; --lite-diff-del-ink:#d99a9a;  /* diff: lo que sale */
-  --lite-cucho-ring:0 0 0 1px #8a5238;       /* el sello de Cucho: participante de la sala, no sistema */
-  --lite-mute:#0c0f16;                       /* zona "hablando entre nosotros": la sala en frío, IA muda */
+  --lite-bench-bg:var(--cwc-cabina-bench-bg);                   /* el banco de ajustes: un paso MÁS oscuro que el riel, para que se hunda */
+  --lite-diff-add-bg:var(--cwc-cabina-diff-add-bg); --lite-diff-add-ink:var(--cwc-cabina-diff-add-ink);  /* diff: lo que entra (verde apagado, AA sobre su fondo) */
+  --lite-diff-del-bg:var(--cwc-cabina-diff-del-bg); --lite-diff-del-ink:var(--cwc-cabina-diff-del-ink);  /* diff: lo que sale */
+  --lite-cucho-ring:0 0 0 1px var(--cwc-cabina-heat-border-top);       /* el sello de Cucho: participante de la sala, no sistema */
+  --lite-mute:var(--cwc-cabina-mute);                       /* zona "hablando entre nosotros": la sala en frío, IA muda */
 }
 
 * {

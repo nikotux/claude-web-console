@@ -160,8 +160,8 @@ async function run() {
         },
       );
       const cachedParsed = parseTeamsFeedback(out);
-      if (!cachedParsed || (String(out || '').trim() && cachedParsed.items.length === 0)) {
-        log('el reuso de teams.json no produjo ítems parseables; caigo al escaneo Graph.');
+      if (!cachedParsed) {
+        log('el reuso de teams.json no produjo un resultado válido; caigo al escaneo Graph.');
         out = await fetchTeams(contact, self, sinceIso, existing);
       }
     } catch (err) {

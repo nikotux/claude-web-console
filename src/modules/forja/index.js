@@ -13,12 +13,28 @@ import {
 
 const VALIDATION_WINDOW_MS = 60 * 1000;
 const VALIDATION_MAX_PER_WINDOW = 8;
+const MAX_VALIDATION_BUCKETS = 500;
 const AUTOMATIC_REFRESH_COOLDOWN_MS = 30 * 1000;
+const MAX_AUTOMATIC_REFRESH_OWNERS = 500;
 const validationBuckets = new Map();
 const automaticRefreshByOwner = new Map();
 
 function ownerOf(req) {
-  return principalOf(req)?.username || hostUser();
+  // El principal por token (CLI/automatización del host) no trae username:
+  // equivale al host, como en health/tolkien/visado. Cualquier otro caso sin
+  // usuario queda fail-closed (null ⇒ 401).
+  const p = principalOf(req);
+  if (p?.username) return p.username;
+  return p?.type === 'token' ? hostUser() : null;
+}
+
+function setBounded(map, key, value, maxEntries, expired) {
+  for (const [storedKey, storedValue] of map) {
+    if (expired(storedValue)) map.delete(storedKey);
+  }
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) map.delete(map.keys().next().value);
 }
 
 function configuredPlayer(owner) {
@@ -41,7 +57,13 @@ function refreshingSnapshotState({
   if (!snapshot || sameLogin(snapshot.login, player.login)) return null;
   const previous = automaticRefreshByOwner.get(owner);
   if (!Number.isFinite(previous) || now - previous >= AUTOMATIC_REFRESH_COOLDOWN_MS) {
-    automaticRefreshByOwner.set(owner, now);
+    setBounded(
+      automaticRefreshByOwner,
+      owner,
+      now,
+      MAX_AUTOMATIC_REFRESH_OWNERS,
+      (timestamp) => !Number.isFinite(timestamp) || now - timestamp >= AUTOMATIC_REFRESH_COOLDOWN_MS,
+    );
     void enqueue(owner, { rateLimitMs: 0 });
   }
   return {
@@ -60,7 +82,13 @@ function consumeValidation(owner, now = Date.now()) {
     ? { since: now, count: 0 }
     : previous;
   bucket.count += 1;
-  validationBuckets.set(owner, bucket);
+  setBounded(
+    validationBuckets,
+    owner,
+    bucket,
+    MAX_VALIDATION_BUCKETS,
+    (stored) => !stored || now - stored.since >= VALIDATION_WINDOW_MS,
+  );
   return bucket.count <= VALIDATION_MAX_PER_WINDOW;
 }
 
@@ -91,6 +119,7 @@ export default {
     r.get('/me', async (req, res) => {
       try {
         const owner = ownerOf(req);
+        if (!owner) return res.status(401).json({ error: 'No autenticado.' });
         const player = configuredPlayer(owner);
         if (!player) {
           const status = githubLoginStatusForUsername(owner);
@@ -122,6 +151,7 @@ export default {
     r.post('/validate-login', async (req, res) => {
       try {
         const owner = ownerOf(req);
+        if (!owner) return res.status(401).json({ ok: false, error: 'No autenticado.' });
         if (!consumeValidation(owner)) {
           return res.status(429).json({ ok: false, error: 'Demasiados intentos. Esperá un minuto y probá de nuevo.' });
         }
@@ -140,7 +170,7 @@ export default {
           console.warn(`[forja] no se pudo validar el login de ${owner}:`, error?.message || error);
           return res.status(503).json({ ok: false, error: 'GitHub no respondió. Intentá de nuevo en un momento.' });
         }
-        if (profile?._stale === true) {
+        if (!profile || profile._stale === true) {
           return res.status(503).json({ ok: false, error: 'GitHub no respondió. Intentá de nuevo en un momento.' });
         }
         if (profile.exists) {
@@ -165,6 +195,7 @@ export default {
     r.get('/arena', (req, res) => {
       try {
         const owner = ownerOf(req);
+        if (!owner) return res.status(401).json({ error: 'No autenticado.' });
         const arena = getArenaSnapshot();
         if (!arena) return res.status(503).json({ error: 'La arena todavía no tiene un snapshot.' });
         const ownSnapshot = configuredPlayer(owner) ? getMeSnapshot(owner) : null;
@@ -189,6 +220,7 @@ export default {
     r.post('/refresh', async (req, res) => {
       try {
         const owner = ownerOf(req);
+        if (!owner) return res.status(401).json({ ok: false, error: 'No autenticado.' });
         const player = configuredPlayer(owner);
         if (!player) return res.json({ configured: false, hint: 'identity.github' });
         const refreshing = refreshingSnapshotState({

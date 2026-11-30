@@ -123,16 +123,18 @@ export async function enable() {
 }
 
 export async function disable() {
-  const reg = await registration();
-  const sub = await reg?.pushManager?.getSubscription();
-  if (sub) {
-    await request('unsubscribe', { endpoint: sub.endpoint });
-    await sub.unsubscribe();
-  }
   pushActive = false;
   localStorage.setItem(PREF, 'off');
   observed.clear();
   notified.clear();
+
+  const reg = await registration();
+  const sub = await reg?.pushManager?.getSubscription();
+  if (sub) {
+    try { await request('unsubscribe', { endpoint: sub.endpoint }); }
+    catch { /* La preferencia local ya está apagada; el remoto es best-effort. */ }
+    await sub.unsubscribe();
+  }
 }
 
 function localNotification(body, chatId) {

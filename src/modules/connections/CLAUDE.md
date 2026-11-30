@@ -97,8 +97,8 @@ se guarda el agentId. (4) MICROSOFT: el device code exige "Allow public
 client flows" = Yes en la app de Entra, y si el tenant deshabilita el
 consentimiento de usuario hace falta aprobación del admin (una vez).
 (5) BUG-929 / regla dura 2: el device flow persiste `deviceCode`+`interval`
-en el job y `GET /:provider/status` lo REANUDA perezosamente tras reinicios
-cuando el registro en memoria `activePolls` no tiene un poller vivo.
+en el job; al iniciar el módulo se reanudan los jobs Microsoft `pending` vigentes,
+y `GET /:provider/status` conserva la reanudación perezosa como respaldo.
 (6) ORDEN DE RUTAS ESPECÍFICAS: `/codex/*`, `/github/*`, `/pad/login/*` y
 `/tolkien/*`
 DEBEN registrarse ANTES de `'/:provider/...'`; si no, por ejemplo

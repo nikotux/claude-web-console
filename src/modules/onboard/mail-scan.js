@@ -344,6 +344,10 @@ mailScanRouter.post('/mail-scan', async (req, res) => {
 mailScanRouter.get('/mail-scan/last', (req, res) => {
   const user = sessionUser(req, res);
   if (!user) return;
-  pruneBodyState(user);
-  return res.json(readLastResult(user));
+  try {
+    pruneBodyState(user);
+    return res.json(readLastResult(user));
+  } catch {
+    return res.status(500).json({ error: 'No se pudo leer el último retrato guardado.' });
+  }
 });

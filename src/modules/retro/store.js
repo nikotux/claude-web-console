@@ -45,6 +45,9 @@ const MC_BANK_UID = 'mc-banco';
 const MC_TOPIC_LINK_TYPE = 'implements';
 const MC_PARENT_LINK_TYPE = 'parent';
 const ACTIVITY_MAX = 300;
+const TOPIC_GROUP_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_TOPIC_GROUP_CACHE = 100;
+const MAX_MISSING_TOPIC_WARNINGS = 100;
 const topicGroupRefsCache = new Map();
 const missingTopicGroupsWarned = new Set();
 
@@ -103,19 +106,27 @@ export function lessonHasHome(ref, links = []) {
 
 async function topicGroupRefsFor(ctx) {
   const key = ctx?.workspace;
-  let pending = topicGroupRefsCache.get(key);
-  if (!pending) {
-    pending = (async () => {
+  let cached = topicGroupRefsCache.get(key);
+  if (cached && cached.expiresAt <= Date.now()) {
+    topicGroupRefsCache.delete(key);
+    cached = null;
+  }
+  if (!cached) {
+    const pending = (async () => {
       const groupsR = await listItems(MC_TOPIC_GROUP_COLLECTION, { ctx });
       if (!groupsR?.ok) throw new Error(groupsR?.error || 'respuesta inválida del Pad');
       return topicGroupRefsByUid(groupsR.data);
     })();
-    topicGroupRefsCache.set(key, pending);
+    if (!topicGroupRefsCache.has(key) && topicGroupRefsCache.size >= MAX_TOPIC_GROUP_CACHE) {
+      topicGroupRefsCache.delete(topicGroupRefsCache.keys().next().value);
+    }
+    cached = { pending, expiresAt: Date.now() + TOPIC_GROUP_CACHE_TTL_MS };
+    topicGroupRefsCache.set(key, cached);
   }
   try {
-    return await pending;
+    return await cached.pending;
   } catch (err) {
-    if (topicGroupRefsCache.get(key) === pending) topicGroupRefsCache.delete(key);
+    if (topicGroupRefsCache.get(key) === cached) topicGroupRefsCache.delete(key);
     throw err;
   }
 }
@@ -127,6 +138,9 @@ async function linkLessonToTopicGroup(ref, topic, ctx) {
     if (!target) {
       const key = ctx?.workspace;
       if (!missingTopicGroupsWarned.has(key)) {
+        if (missingTopicGroupsWarned.size >= MAX_MISSING_TOPIC_WARNINGS) {
+          missingTopicGroupsWarned.delete(missingTopicGroupsWarned.values().next().value);
+        }
         missingTopicGroupsWarned.add(key);
         console.warn(`[retro] no encontré grupos MC temáticos ni banco en ${key || 'el workspace actual'}`);
       }
@@ -257,19 +271,32 @@ function upsertLockFor(ctx = null) {
 async function withFileLock(lockFile, fn) {
   const reclaimLock = `${lockFile}.reclaim`;
   const deadline = Date.now() + FILE_LOCK_DEADLINE_MS;
+  const token = crypto.randomUUID();
   let held = false;
+  const readLock = () => {
+    try {
+      const raw = fs.readFileSync(lockFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ts: Number(parsed.ts) || 0, token: String(parsed.token || '') };
+      }
+      return { ts: Number(raw) || 0, token: '' };
+    } catch {
+      try { return { ts: Number(fs.readFileSync(lockFile, 'utf8')) || 0, token: '' }; }
+      catch { return { ts: 0, token: '' }; }
+    }
+  };
   try { fs.mkdirSync(path.dirname(lockFile), { recursive: true, mode: 0o700 }); } catch { /* noop */ }
   while (!held && Date.now() < deadline) {
     try {
       const fd = fs.openSync(lockFile, 'wx'); // O_EXCL: falla con EEXIST si ya existe
-      try { fs.writeSync(fd, String(Date.now())); }
+      try { fs.writeSync(fd, JSON.stringify({ ts: Date.now(), token })); }
       finally { fs.closeSync(fd); }
       held = true;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      let ts = 0;
-      try { ts = Number(fs.readFileSync(lockFile, 'utf8')) || 0; } catch { /* noop */ }
-      if (Date.now() - ts > UPSERT_LOCK_STALE_MS) {
+      const current = readLock();
+      if (Date.now() - current.ts > UPSERT_LOCK_STALE_MS) {
         let reclaimFd = null;
         try {
           reclaimFd = fs.openSync(reclaimLock, 'wx');
@@ -281,9 +308,8 @@ async function withFileLock(lockFile, fn) {
           continue;
         }
         try {
-          let currentTs = 0;
-          try { currentTs = Number(fs.readFileSync(lockFile, 'utf8')) || 0; } catch { /* noop */ }
-          if (Date.now() - currentTs > UPSERT_LOCK_STALE_MS) {
+          const latest = readLock();
+          if (Date.now() - latest.ts > UPSERT_LOCK_STALE_MS) {
             try { fs.unlinkSync(lockFile); } catch { /* noop */ }
           }
         } finally {
@@ -297,7 +323,19 @@ async function withFileLock(lockFile, fn) {
   }
   if (!held) throw new Error('No se pudo adquirir el lock de Mejora Continua.');
   try { return await fn(); }
-  finally { try { fs.unlinkSync(lockFile); } catch { /* noop */ } }
+  finally {
+    let reclaimFd = null;
+    try {
+      reclaimFd = fs.openSync(reclaimLock, 'wx');
+      if (readLock().token === token) fs.unlinkSync(lockFile);
+    } catch { /* otro dueño/reclaimer conserva el lock vigente */ }
+    finally {
+      if (reclaimFd !== null) {
+        try { fs.closeSync(reclaimFd); } catch { /* noop */ }
+        try { fs.unlinkSync(reclaimLock); } catch { /* noop */ }
+      }
+    }
+  }
 }
 
 async function withUpsertLock(fn, ctx = null) {
@@ -466,7 +504,7 @@ export async function upsertLesson(input = {}, ctx = null, sharedCtx = null) {
 
   // El read-find-create/update va bajo lock para que dos runners concurrentes no
   // creen duplicados del mismo fingerprint (ver withUpsertLock).
-  return withUpsertLock(async () => {
+  const result = await withUpsertLock(async () => {
     let existing = null;
     const lr = await listItems(COLLECTION, { ctx });
     if (!lr.ok) throw padError('listar para upsertLesson', lr);
@@ -491,7 +529,6 @@ export async function upsertLesson(input = {}, ctx = null, sharedCtx = null) {
         fresh.ok ? fresh.data : { ...existing, fields: updatedFields },
         readVerifyState(ownerFor(ctx)),
       );
-      await publishLessonToPool({ ...lesson, topic: input.topic }, ctx, sharedCtx);
       return { created: false, lesson };
     }
 
@@ -522,9 +559,10 @@ export async function upsertLesson(input = {}, ctx = null, sharedCtx = null) {
       },
       readVerifyState(ownerFor(ctx)),
     );
-    await publishLessonToPool({ ...lesson, topic: input.topic }, ctx, sharedCtx);
     return { created: true, lesson };
   }, ctx);
+  await publishLessonToPool({ ...result.lesson, topic: input.topic }, ctx, sharedCtx);
+  return result;
 }
 
 export async function setStatus(id, status, ctx = null) {

@@ -2,6 +2,14 @@ import { t } from './i18n.js';
 
 const KIND_KEYS = new Set(['approved', 'merged', 'deployed']);
 
+function escapeAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export function milestoneKind(kind) {
   return KIND_KEYS.has(kind) ? kind : 'approved';
 }
@@ -13,7 +21,7 @@ export function milestoneGlyph(kind, { size = 14, className = '' } = {}) {
     merged: '<circle cx="6" cy="6.4" r="4.25"/><path d="M4.8 2.25 6 1l1.2 1.25"/>',
     deployed: '<path d="M2.2 10h7.6M3.8 10 4.7 4.2 6 2l1.3 2.2.9 5.8M4.35 6.1 6 5.15 7.65 6.1M6 2V.8"/>',
   };
-  return `<svg class="hito-glyph ${className}" data-kind="${safe}" viewBox="0 0 12 12" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[safe]}</svg>`;
+  return `<svg class="hito-glyph ${escapeAttr(className)}" data-kind="${safe}" viewBox="0 0 12 12" width="${escapeAttr(size)}" height="${escapeAttr(size)}" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[safe]}</svg>`;
 }
 
 export function milestoneChipText({ kind, number } = {}) {

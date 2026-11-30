@@ -773,3 +773,6 @@
   `err.upstream`) de fallo interno (500). Los dos runners de auto-fix llevan un
   comentario con sus opciones porque el censo de motores de `core/inventory.js`
   las lee por regex del propio archivo, no siguiendo `fixQueryOptions()`.
+  El auto-fix decide solo por la última línea FIXOK/FIXNONE/FIXFAIL; sin veredicto falla cerrado. Los cierres manuales y de propuestas devuelven error si no persisten.
+  El escaneo unificado no arranca mientras otro motor de Salud tenga lock y, si falla, conserva el estado previo de scan/review al cerrar ambos como no-running.
+- **Cierres 841747aaf5ef / 669fa7a30194** (2026-11-27): `spawnScanRunner` cierra el fd del padre y, ante fallo síncrono o `error` del hijo, registra el error y libera solo su lock pid:0 o el pid del hijo; `GH_EXEMPT` reconoce el watcher por lotes de hitos de PR de `chat/index.js`, cuyo presupuesto y cachés no cubre el lector por-PR de comms.

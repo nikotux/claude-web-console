@@ -7,11 +7,12 @@
 // { id, chatId, cwd, task, model, effort, fullAccess, writableRoots, pid,
 //   status: 'pending'|'running'|'done'|'error'|'killed'|'orphaned', label,
 //   startedAt, heartbeatAt, finishedAt, report, isError, error, threadId }
-import crypto from 'node:crypto';
+import crypto, { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { resolveDataDir } from '../../core/data-dir.js';
 import { TANDEM_CODEX_MODEL, TANDEM_CODEX_EFFORT } from './codex-models.js';
 import { MAX_PR_LINKS, prLinkFromCodexEvent } from './pr-milestones.js';
@@ -106,12 +107,14 @@ export function readUntracked(cwd, list) {
 // stdin. Nunca lanza — best-effort.
 export function runGit(cwd, gitArgs, { input = null, result = false } = {}) {
   return new Promise((resolve) => {
-    let out = '';
-    let err = '';
+    const outChunks = [];
+    const errChunks = [];
     let settled = false;
     const finish = (code, error = null) => {
       if (settled) return;
       settled = true;
+      const out = Buffer.concat(outChunks).toString('utf8');
+      const err = Buffer.concat(errChunks).toString('utf8');
       if (result) {
         resolve({ ok: !error && code === 0, code, stdout: out, stderr: err, error });
       } else {
@@ -122,8 +125,8 @@ export function runGit(cwd, gitArgs, { input = null, result = false } = {}) {
       const p = spawn('git', ['-C', cwd, ...gitArgs], {
         stdio: [input === null ? 'ignore' : 'pipe', 'pipe', result ? 'pipe' : 'ignore'],
       });
-      p.stdout.on('data', (d) => { out += d.toString(); });
-      if (result) p.stderr.on('data', (d) => { err += d.toString(); });
+      p.stdout.on('data', (d) => { outChunks.push(d); });
+      if (result) p.stderr.on('data', (d) => { errChunks.push(d); });
       p.on('close', (code) => finish(code));
       p.on('error', (error) => finish(null, error));
       if (input !== null) {
@@ -408,6 +411,7 @@ export function runCodex(cwd, task, model = TANDEM_CODEX_MODEL, effort = TANDEM_
       return;
     }
     let buf = '';
+    const stdoutDecoder = new StringDecoder('utf8');
     let stderr = '';
     const msgs = [];
     let threadId = null;
@@ -419,7 +423,7 @@ export function runCodex(cwd, task, model = TANDEM_CODEX_MODEL, effort = TANDEM_
       resolve({ error: `timeout tras ${Math.round(CODEX_MAX_MS / 60000)} min`, msgs, threadId, usage, stderr, prLinks });
     }, CODEX_MAX_MS);
     child.stdout.on('data', (d) => {
-      buf += d.toString();
+      buf += stdoutDecoder.write(d);
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
@@ -444,7 +448,11 @@ export function runCodex(cwd, task, model = TANDEM_CODEX_MODEL, effort = TANDEM_
       }
     });
     child.stderr.on('data', (d) => { stderr += d.toString(); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, msgs, threadId, usage, stderr, prLinks }); });
+    child.on('close', (code) => {
+      buf += stdoutDecoder.end();
+      clearTimeout(timer);
+      resolve({ code, msgs, threadId, usage, stderr, prLinks });
+    });
     child.on('error', (e) => {
       clearTimeout(timer);
       const error = e.code === 'ENOENT'
@@ -520,6 +528,35 @@ export function codexJobsDir() {
   return dir;
 }
 
+// El cupo es opt-in por usuario: si el archivo no existe o no se puede
+// interpretar, se conserva el comportamiento histórico sin techo.
+export function readCodexBudget() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(resolveDataDir(), 'codex-budget.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function codexBudgetFor(chatId, budget) {
+  const override = budget?.chats?.[chatId];
+  if (Number.isSafeInteger(override) && override >= 0) return { limit: override };
+  if (Number.isSafeInteger(budget?.limitPerChat) && budget.limitPerChat > 0) {
+    return { limit: budget.limitPerChat };
+  }
+  return { limit: null };
+}
+
+export function assertCodexBudgetAvailable(chatId, budget, launchedJobs) {
+  const { limit } = codexBudgetFor(chatId, budget);
+  if (limit === null || launchedJobs < limit) return;
+  throw new Error(
+    `🛑 Techo de Codex alcanzado: este chat ya lanzó ${launchedJobs} trabajos (límite ${limit}). `
+    + 'No se lanzó nada. Frená y avisale a Richard en una línea qué falta; solo con su OK explícito '
+    + `se amplía el cupo en codex-budget.json → chats.${chatId}.`,
+  );
+}
+
 export function newCodexJobId() {
   return `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
 }
@@ -536,9 +573,14 @@ function readCodexJobFile(file) {
 }
 
 function writeCodexJobFile(file, next) {
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  try {
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* best-effort */ }
+    throw error;
+  }
   return next;
 }
 

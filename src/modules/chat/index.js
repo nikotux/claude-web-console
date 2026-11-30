@@ -68,11 +68,12 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { config } from '../../core/config.js';
 import { principalOf } from '../../core/auth.js';
+import { resolveClaudeCredential } from '../../core/sponsorship.js';
 import { listUsers } from '../../core/users.js';
 import { padContextForUser } from '../../core/pad-context.js';
 import { createItem, getItem, updateItem, isAvailable, parseItemFields } from '../../core/pad-service-client.js';
 import { clampToHome, clampToRoot } from '../../core/paths.js';
-import { userFileRoot, userClaudeDir, userGlobalClaudePath, userDataDir, userSpace, hostUser, hasCodexCreds, readUserOauthToken, userRunnerEnv } from '../../core/user-space.js';
+import { userFileRoot, userClaudeDir, userGlobalClaudePath, userDataDir, userSpace, hostUser, hasCodexCreds, userRunnerEnv } from '../../core/user-space.js';
 import { readPrefs } from '../../core/user-prefs.js';
 import { resolveDataDir } from '../../core/data-dir.js';
 import { writeJsonAtomic } from '../../core/atomic-write.js';
@@ -299,6 +300,7 @@ async function extractTitle({ cwd, current, text, env }) {
       } else if (m.type === 'result') break;
     }
   })();
+  pump.catch(() => {});
   try {
     await Promise.race([pump, timeout]);
   } catch (err) {
@@ -382,6 +384,7 @@ async function classifyRelative({ cwd, currentModel, text, env }) {
       } else if (m.type === 'result') break;
     }
   })();
+  pump.catch(() => {});
   try {
     await Promise.race([pump, timeout]);
   } catch {
@@ -446,6 +449,7 @@ async function judgeAnswer({ cwd, currentModel, userText, answerText, env }) {
       } else if (m.type === 'result') break;
     }
   })();
+  pump.catch(() => {});
   try { await Promise.race([pump, timeout]); } catch { try { q.interrupt?.(); } catch { /* noop */ } return null; } finally { clearTimeout(timer); }
   if (failed) return null;
   const w = out.toLowerCase().replace(/[^a-z]/g, '').trim();
@@ -4325,13 +4329,13 @@ setIndiceDataDirResolver((chatId) => {
 });
 
 // Mismo blindaje anticonsumo que retro/shared.js: el host conserva su entorno;
-// un inquilino recibe env limpio + HOME/CWC_DATA_DIR propios y SOLO su token.
-// Sin credencial propia falla cerrado; jamás hereda la credencial del server.
+// un inquilino recibe env limpio + HOME/CWC_DATA_DIR propios y SOLO la credencial
+// que sponsorship resuelve para su dueño. Sin token válido falla cerrado.
 function ownerSdkEnv(owner) {
   const effectiveOwner = owner || hostUser();
   if (effectiveOwner === hostUser()) return process.env;
-  const oauthToken = readUserOauthToken(effectiveOwner);
-  return oauthToken ? userRunnerEnv(effectiveOwner, { oauthToken }) : null;
+  const cred = resolveClaudeCredential(effectiveOwner);
+  return cred?.token ? userRunnerEnv(effectiveOwner, { oauthToken: cred.token }) : null;
 }
 
 function indiceRunnerEnvFor(owner) {
@@ -4670,48 +4674,56 @@ export default {
 
     // Colaboración de Aduana: solo el dueño administra la lista de invitados.
     r.get('/collab/candidates', (req, res) => {
-      const chat = ownedChat(req, req.query?.id);
-      if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
-      if (!chat.isSala()) return res.status(400).json({ error: 'La conversación no es una sala de Aduana.' });
-      const owner = chat.owner || hostUser();
-      const invited = new Set(chat.participants.map((p) => p.user));
-      const principal = principalOf(req);
-      const allUsers = listUsers();
-      const circulo = circuloDePatrocinio(principal, allUsers);
-      // El invitador de una sala no es una superficie de administración: un
-      // patrocinado no tiene por qué conocer el padrón de cuentas de la consola.
-      const users = allUsers
-        .filter((u) => circulo.has(u.username))
-        .filter((u) => u.username !== owner && !invited.has(u.username))
-        .map((u) => ({ username: u.username }));
-      res.json({ users });
+      try {
+        const chat = ownedChat(req, req.query?.id);
+        if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
+        if (!chat.isSala()) return res.status(400).json({ error: 'La conversación no es una sala de Aduana.' });
+        const owner = chat.owner || hostUser();
+        const invited = new Set(chat.participants.map((p) => p.user));
+        const principal = principalOf(req);
+        const allUsers = listUsers();
+        const circulo = circuloDePatrocinio(principal, allUsers);
+        // El invitador de una sala no es una superficie de administración: un
+        // patrocinado no tiene por qué conocer el padrón de cuentas de la consola.
+        const users = allUsers
+          .filter((u) => circulo.has(u.username))
+          .filter((u) => u.username !== owner && !invited.has(u.username))
+          .map((u) => ({ username: u.username }));
+        res.json({ users });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
+      }
     });
 
     r.post('/salvavidas', (req, res) => {
-      const principal = principalOf(req);
-      const me = principal.username || hostUser();
-      const allUsers = listUsers();
-      const account = allUsers.find((user) => user.username === me);
-      // La elección vive en el backend para no exponer al navegador ni el
-      // padrón de usuarios ni las relaciones privadas de patrocinio.
-      const recipient = account?.sponsor
-        || allUsers.find((user) => user.admin && user.username !== me)?.username;
-      if (!recipient) {
-        return res.status(409).json({
-          error: 'No hay nadie a quien pedirle ayuda en este momento.',
+      try {
+        const principal = principalOf(req);
+        const me = principal.username || hostUser();
+        const allUsers = listUsers();
+        const account = allUsers.find((user) => user.username === me);
+        // La elección vive en el backend para no exponer al navegador ni el
+        // padrón de usuarios ni las relaciones privadas de patrocinio.
+        const recipient = account?.sponsor
+          || allUsers.find((user) => user.admin && user.username !== me)?.username;
+        if (!recipient) {
+          return res.status(409).json({
+            error: 'No hay nadie a quien pedirle ayuda en este momento.',
+          });
+        }
+
+        const chat = createChatForRequest(req, res, {
+          sala: true,
+          title: `🛟 Ayuda para ${me}`,
         });
+        if (!chat) return;
+
+        chat.addParticipant(recipient);
+        manager.persist();
+        chat._broadcast({ type: 'participants', participants: chat.participants, salaOwner: chat.owner || hostUser() });
+        res.json({ chat: chat.info() });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
       }
-
-      const chat = createChatForRequest(req, res, {
-        sala: true,
-        title: `🛟 Ayuda para ${me}`,
-      });
-      if (!chat) return;
-
-      chat.addParticipant(recipient);
-      manager.persist();
-      chat._broadcast({ type: 'participants', participants: chat.participants, salaOwner: chat.owner || hostUser() });
-      res.json({ chat: chat.info() });
     });
 
     r.post('/preferencias', (req, res) => {
@@ -4737,24 +4749,28 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     });
 
     r.post('/collab/invite', (req, res) => {
-      const chat = ownedChat(req, req.body?.id);
-      if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
-      if (!chat.isSala()) return res.status(400).json({ error: 'La conversación no es una sala de Aduana.' });
-      const user = String(req.body?.user || '');
-      const owner = chat.owner || hostUser();
-      const principal = principalOf(req);
-      const allUsers = listUsers();
-      if (!circuloDePatrocinio(principal, allUsers).has(user)) {
-        return res.status(403).json({ error: 'No podés invitar a esa persona a tu sala.' });
+      try {
+        const chat = ownedChat(req, req.body?.id);
+        if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
+        if (!chat.isSala()) return res.status(400).json({ error: 'La conversación no es una sala de Aduana.' });
+        const user = String(req.body?.user || '');
+        const owner = chat.owner || hostUser();
+        const principal = principalOf(req);
+        const allUsers = listUsers();
+        if (!circuloDePatrocinio(principal, allUsers).has(user)) {
+          return res.status(403).json({ error: 'No podés invitar a esa persona a tu sala.' });
+        }
+        if (user === owner) {
+          return res.status(400).json({ error: 'El dueño ya participa en la sala.' });
+        }
+        chat.addParticipant(user);
+        manager.propagateSalaParticipants(chat);
+        manager.persist();
+        chat._broadcast({ type: 'participants', participants: chat.participants, salaOwner: chat.owner || hostUser() });
+        res.json({ ok: true, participants: chat.participants });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
       }
-      if (user === owner) {
-        return res.status(400).json({ error: 'El dueño ya participa en la sala.' });
-      }
-      chat.addParticipant(user);
-      manager.propagateSalaParticipants(chat);
-      manager.persist();
-      chat._broadcast({ type: 'participants', participants: chat.participants, salaOwner: chat.owner || hostUser() });
-      res.json({ ok: true, participants: chat.participants });
     });
 
     r.post('/collab/revoke', (req, res) => {
@@ -4875,41 +4891,45 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     // Conversaciones PASADAS de una carpeta (para "Retomar" del lanzador:
     // muestra 2 y el resto vive en el modal "Ver más", hasta 10 en total).
     r.get('/history', (req, res) => {
-      const cwdAbs = safeCwd(req.query.cwd || '', principalOf(req).username);
-      const _owner = principalOf(req).username || hostUser();
-      const dir = path.join(userClaudeDir(_owner), 'projects', encodeCwd(cwdAbs));
-      let files = [];
       try {
-        files = fss.readdirSync(dir)
-          .filter((f) => f.endsWith('.jsonl'))
-          .map((f) => ({ f, mtime: fss.statSync(path.join(dir, f)).mtimeMs }))
-          .sort((a, b) => b.mtime - a.mtime)
-          .slice(0, 25);
-      } catch { return res.json({ conversations: [] }); }
-
-      const live = manager.liveSessionIds();
-      const out = [];
-      for (const { f, mtime } of files) {
-        const sessionId = f.replace(/\.jsonl$/, '');
-        if (!UUID_RE.test(sessionId) || live.has(sessionId)) continue;
-        // Snippet: primer mensaje de texto del usuario (primeras ~200 líneas).
-        let snippet = '';
+        const cwdAbs = safeCwd(req.query.cwd || '', principalOf(req).username);
+        const _owner = principalOf(req).username || hostUser();
+        const dir = path.join(userClaudeDir(_owner), 'projects', encodeCwd(cwdAbs));
+        let files = [];
         try {
-          const lines = fss.readFileSync(path.join(dir, f), 'utf8').split('\n').slice(0, 200);
-          for (const line of lines) {
-            let o;
-            try { o = JSON.parse(line); } catch { continue; }
-            if (o.type !== 'user' || o.message?.role !== 'user') continue;
-            const c = o.message.content;
-            const text = typeof c === 'string' ? c
-              : Array.isArray(c) ? (c.find((b) => b.type === 'text')?.text || '') : '';
-            if (text.trim() && !text.startsWith('<')) { snippet = text.trim().slice(0, 90); break; }
-          }
-        } catch { /* noop */ }
-        if (snippet) out.push({ sessionId, ts: mtime, snippet });
-        if (out.length >= 10) break;
+          files = fss.readdirSync(dir)
+            .filter((f) => f.endsWith('.jsonl'))
+            .map((f) => ({ f, mtime: fss.statSync(path.join(dir, f)).mtimeMs }))
+            .sort((a, b) => b.mtime - a.mtime)
+            .slice(0, 25);
+        } catch { return res.json({ conversations: [] }); }
+
+        const live = manager.liveSessionIds();
+        const out = [];
+        for (const { f, mtime } of files) {
+          const sessionId = f.replace(/\.jsonl$/, '');
+          if (!UUID_RE.test(sessionId) || live.has(sessionId)) continue;
+          // Snippet: primer mensaje de texto del usuario (primeras ~200 líneas).
+          let snippet = '';
+          try {
+            const lines = fss.readFileSync(path.join(dir, f), 'utf8').split('\n').slice(0, 200);
+            for (const line of lines) {
+              let o;
+              try { o = JSON.parse(line); } catch { continue; }
+              if (o.type !== 'user' || o.message?.role !== 'user') continue;
+              const c = o.message.content;
+              const text = typeof c === 'string' ? c
+                : Array.isArray(c) ? (c.find((b) => b.type === 'text')?.text || '') : '';
+              if (text.trim() && !text.startsWith('<')) { snippet = text.trim().slice(0, 90); break; }
+            }
+          } catch { /* noop */ }
+          if (snippet) out.push({ sessionId, ts: mtime, snippet });
+          if (out.length >= 10) break;
+        }
+        res.json({ conversations: out });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
       }
-      res.json({ conversations: out });
     });
 
     // Responder un permiso pendiente SIN WS adjunto (centro global de popups:
@@ -4918,6 +4938,9 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     r.post('/permission', (req, res) => {
       const chat = participantChat(req, req.body?.id);
       if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
+      if (typeof req.body?.allow !== 'boolean') {
+        return res.status(400).json({ error: 'allow debe ser booleano.' });
+      }
       const p = principalOf(req);
       const me = p.username || hostUser();
       // Sin esta compuerta, un participante puede intervenir el turno de otro;
@@ -4932,7 +4955,7 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
       if (!chat.pendingPerms().some((p) => p.id === permId)) {
         return res.status(409).json({ error: 'Ese permiso ya no está pendiente (respondido o expirado).' });
       }
-      chat.answerPermission(permId, !!req.body?.allow, sanitizeAnswers(req.body?.answers));
+      chat.answerPermission(permId, req.body.allow, sanitizeAnswers(req.body?.answers));
       res.json({ ok: true });
     });
 
@@ -4949,15 +4972,23 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     });
 
     r.post('/close', (req, res) => {
-      const chat = ownedChat(req, req.body?.id);
-      if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
-      chat.close();
-      manager.persist();
-      res.json({ ok: true });
+      try {
+        const chat = ownedChat(req, req.body?.id);
+        if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
+        chat.close();
+        manager.persist();
+        res.json({ ok: true });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
+      }
     });
 
     r.get('/trash', (req, res) => {
-      res.json({ items: listChatTrash(principalOf(req).username) });
+      try {
+        res.json({ items: listChatTrash(principalOf(req).username) });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
+      }
     });
 
     r.post('/trash/restore', (req, res) => {
@@ -5002,6 +5033,12 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
       if (!term || !term.alive || term.bare) {
         return res.status(404).json({ error: 'Sesión de terminal inexistente.' });
       }
+      const p = principalOf(req);
+      const me = p?.username || hostUser();
+      const termOwner = term.owner || hostUser();
+      if (termOwner !== me && !p?.oversight) {
+        return res.status(404).json({ error: 'Sesión de terminal inexistente.' });
+      }
       const sessionId = sessionIdForCwd(term.cwd);
       if (!sessionId || !UUID_RE.test(sessionId)) {
         return res.status(409).json({ error: 'No detecto una sesión de Claude activa en esa carpeta (el observador no reporta).' });
@@ -5027,7 +5064,9 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
         return res.status(409).json({ error: 'No pude cerrar Claude en la terminal (sigue corriendo). No se abre el chat: cerralo a mano y reintentá.' });
       }
       // La TUI murió verificada: abrir la conversación sobre la MISMA sesión.
-      const chat = manager.create({ cwd: term.cwd, model: null, permissionMode: 'default', resume: sessionId, owner: principalOf(req).username });
+      const owner = principalOf(req).username;
+      const cwd = safeCwd(term.cwd, owner);
+      const chat = manager.create({ cwd, model: null, permissionMode: 'default', resume: sessionId, owner });
       res.json({ ok: true, chat: chat.info() });
     });
 
@@ -5073,6 +5112,9 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
       if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
       const model = req.body?.model;
       if (model !== 'auto' && model !== 'tandem' && !VALID_MODELS.has(model)) return res.status(400).json({ error: 'Modelo inválido.' });
+      if (req.body?.fableCeiling !== undefined && typeof req.body.fableCeiling !== 'boolean') {
+        return res.status(400).json({ error: 'fableCeiling debe ser booleano.' });
+      }
       // PLAN-519 F2: modelo TÁNDEM CONFIGURABLE — {model:'tandem', tandem:{
       // reasonerModel,reasonerEffort,codexModel,codexEffort}}. Sin `tandem` usa
       // defaults (retrocompat con el Tándem original opus/high + gpt-5.6-sol/high).
@@ -5091,7 +5133,7 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
       }
       chat.setModelChoice(model);
       // PLAN-519 F1: opt-in del techo FABLE de AutoTux — {model:'auto', fableCeiling:bool}.
-      if (model === 'auto' && req.body?.fableCeiling !== undefined) chat.setFableCeiling(!!req.body.fableCeiling);
+      if (model === 'auto' && req.body?.fableCeiling !== undefined) chat.setFableCeiling(req.body.fableCeiling);
       // Submenú modelo→esfuerzo (PEND-391 #3): el mismo POST puede fijar el
       // effort en la misma pasada. 'auto'/null DESFIJA (vuelve a seguir el tier
       // del modelo). setEffort se llama DESPUÉS de setModelChoice para que la
@@ -5246,28 +5288,32 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     // picker "🔗 Referenciar paquete" del chat para insertar una referencia con
     // contexto — así podés traer un paquete de OTRO mundo a la conversación actual.
     r.get('/package/:ref', (req, res) => {
-      const pkg = getPackage(String(req.params.ref || ''));
-      if (!pkg) return res.status(404).json({ error: 'Paquete inexistente.' });
-      const principal = principalOf(req);
-      if (!principal || (!principal.oversight && (pkg.owner || hostUser()) !== (principal.username || hostUser()))) {
-        return res.status(404).json({ error: 'Paquete inexistente.' });
-      }
-      let snippet = '';
       try {
-        if (pkg.cwd && pkg.sessionId) {
-          const f = path.join(chatProjectDir(pkg.cwd, pkg.owner || null), `${pkg.sessionId}.jsonl`);
-          const lines = fss.readFileSync(f, 'utf8').split('\n').slice(0, 300);
-          for (const line of lines) {
-            let o; try { o = JSON.parse(line); } catch { continue; }
-            if (o.type !== 'user' || o.message?.role !== 'user') continue;
-            const c = o.message.content;
-            const text = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((b) => b.type === 'text')?.text || '') : '';
-            const t = text.trim();
-            if (t && !t.startsWith('[CONTEXTO DE HANDOFF') && !t.startsWith('<')) { snippet = t.slice(0, 180); break; }
-          }
+        const pkg = getPackage(String(req.params.ref || ''));
+        if (!pkg) return res.status(404).json({ error: 'Paquete inexistente.' });
+        const principal = principalOf(req);
+        if (!principal || (!principal.oversight && (pkg.owner || hostUser()) !== (principal.username || hostUser()))) {
+          return res.status(404).json({ error: 'Paquete inexistente.' });
         }
-      } catch { /* best-effort */ }
-      res.json({ package: pkg, snippet });
+        let snippet = '';
+        try {
+          if (pkg.cwd && pkg.sessionId) {
+            const f = path.join(chatProjectDir(pkg.cwd, pkg.owner || null), `${pkg.sessionId}.jsonl`);
+            const lines = fss.readFileSync(f, 'utf8').split('\n').slice(0, 300);
+            for (const line of lines) {
+              let o; try { o = JSON.parse(line); } catch { continue; }
+              if (o.type !== 'user' || o.message?.role !== 'user') continue;
+              const c = o.message.content;
+              const text = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((b) => b.type === 'text')?.text || '') : '';
+              const t = text.trim();
+              if (t && !t.startsWith('[CONTEXTO DE HANDOFF') && !t.startsWith('<')) { snippet = t.slice(0, 180); break; }
+            }
+          }
+        } catch { /* best-effort */ }
+        res.json({ package: pkg, snippet });
+      } catch (err) {
+        if (!res.headersSent) res.status(err?.statusCode || (err?.conflict ? 409 : 500)).json({ error: String(err?.message || err).slice(0, 300) });
+      }
     });
 
     // Interfono: el popup global responde acá. action='deliver' inyecta los
@@ -5302,7 +5348,7 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
     // Encola y responde sin esperar al modelo. Si ya hay una corrida viva, el
     // lock la conserva y esta llamada es idempotente para el mismo chat.
     r.post('/indice/refresh', (req, res) => {
-      const chat = participantChat(req, req.body?.id);
+      const chat = ownedChat(req, req.body?.id);
       if (!chat) return res.status(404).json({ error: 'Conversación inexistente.' });
       try {
         queueIndiceForChat(chat, { force: true });
@@ -5421,9 +5467,12 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
 
   registerWs(wss) {
     wss.route('/ws/chat', (ws, req, url) => {
+      const safeSend = (payload) => {
+        try { ws.send(JSON.stringify(payload)); } catch { /* socket cerrado */ }
+      };
       const chat = participantChat(req, url.searchParams.get('id'));
       if (!chat) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Conversación inexistente.' }));
+        safeSend({ type: 'error', message: 'Conversación inexistente.' });
         ws.close();
         return;
       }
@@ -5433,56 +5482,64 @@ El archivo donde se guardan mis preferencias está en ${preferencesPath}. Cuando
       ws.on('message', (raw) => {
         let msg;
         try { msg = JSON.parse(raw.toString()); } catch { return; }
-        if (msg.type === 'user' && typeof msg.text === 'string') {
-          // En una sala nadie saltea la Aduana con un turno directo: las
-          // personas hablan por `say` y deciden juntas cuándo hacer `cut`.
-          if (chat.isSala()) return;
-          // Archivada = SOLO LECTURA: se puede abrir y leer, pero no continuar hasta
-          // desarchivarla desde el menú ⋯ de Sesiones (el front ya bloquea el composer).
-          if (chat.archived) {
-            try { ws.send(JSON.stringify({ type: 'error', message: 'La conversación está archivada: desarchivala desde el menú ⋯ en Sesiones para continuar.' })); } catch { /* socket cerrado */ }
-            return;
+        try {
+          if (msg.type === 'user' && typeof msg.text === 'string') {
+            // En una sala nadie saltea la Aduana con un turno directo: las
+            // personas hablan por `say` y deciden juntas cuándo hacer `cut`.
+            if (chat.isSala()) return;
+            // Archivada = SOLO LECTURA: se puede abrir y leer, pero no continuar hasta
+            // desarchivarla desde el menú ⋯ de Sesiones (el front ya bloquea el composer).
+            if (chat.archived) {
+              safeSend({ type: 'error', message: 'La conversación está archivada: desarchivala desde el menú ⋯ en Sesiones para continuar.' });
+              return;
+            }
+            // Adjuntos: se validan contra la carpeta del chat (existingAttachments
+            // filtra a los que existen en disco). Permite enviar solo-adjunto
+            // (texto vacío) si hay al menos uno válido.
+            const atts = existingAttachments(chat.id, msg.attachments);
+            if (msg.text.trim() || atts.length) chat.sendUser(msg.text, atts, p.username || hostUser());
+          } else if (msg.type === 'say' && typeof msg.text === 'string') {
+            chat.say(msg.text, p.username || hostUser(), msg.attachments, replyFromPayload(msg));
+          } else if (msg.type === 'react') {
+            chat.react({ by: p.username || hostUser(), msgId: msg.msgId, emoji: msg.emoji });
+          } else if (msg.type === 'cut') {
+            chat.cut(p.username || hostUser());
+          } else if (msg.type === 'typing') {
+            chat._broadcast({ type: 'typing', by: p.username || hostUser(), ts: Date.now() });
+          } else if (msg.type === 'permission_response') {
+            if (typeof msg.allow !== 'boolean') {
+              safeSend({ type: 'error', message: 'allow debe ser booleano.' });
+              return;
+            }
+            const me = p.username || hostUser();
+            if (!p.admin && (chat.owner || hostUser()) !== me && chat._lastCutBy !== p.username) {
+              safeSend({ type: 'error', message: 'Ese turno lo pidió otra persona de la sala.' });
+              return;
+            }
+            chat.answerPermission(msg.id, msg.allow, sanitizeAnswers(msg.answers));
+          } else if (msg.type === 'interrupt') {
+            const me = p.username || hostUser();
+            // Un participante no puede cortarle el turno a otro; el dueño queda
+            // como respaldo si quien hizo el corte cerró el navegador.
+            if (!p.admin && (chat.owner || hostUser()) !== me && chat._lastCutBy !== p.username) {
+              safeSend({ type: 'error', message: 'Ese turno lo pidió otra persona de la sala.' });
+              return;
+            }
+            chat.interrupt();
+          } else if (msg.type === 'set_mode') {
+            if (p.admin || (chat.owner || hostUser()) === (p.username || hostUser())) {
+              // El modo de permisos lo fija SOLO el dueño (esta guarda). Desde
+              // 2026-07-30 una sala SÍ puede correr en "Todo" (Regla 16 · Ley 5
+              // enmendada): el guard que lo prohibía se derogó a pedido de Niko.
+              chat.setMode(msg.mode);
+            }
+          } else if (msg.type === 'set_model') {
+            if (p.admin || (chat.owner || hostUser()) === (p.username || hostUser())) {
+              chat.setModelChoice(msg.model); // fix B3.3 2026-07-11: rutear por setModelChoice (valida 'auto'/VALID_MODELS + persiste modelChoice), igual que POST /api/chat/model — antes setModel directo dejaba modelChoice inconsistente
+            }
           }
-          // Adjuntos: se validan contra la carpeta del chat (existingAttachments
-          // filtra a los que existen en disco). Permite enviar solo-adjunto
-          // (texto vacío) si hay al menos uno válido.
-          const atts = existingAttachments(chat.id, msg.attachments);
-          if (msg.text.trim() || atts.length) chat.sendUser(msg.text, atts, p.username || hostUser());
-        } else if (msg.type === 'say' && typeof msg.text === 'string') {
-          chat.say(msg.text, p.username || hostUser(), msg.attachments, replyFromPayload(msg));
-        } else if (msg.type === 'react') {
-          chat.react({ by: p.username || hostUser(), msgId: msg.msgId, emoji: msg.emoji });
-        } else if (msg.type === 'cut') {
-          chat.cut(p.username || hostUser());
-        } else if (msg.type === 'typing') {
-          chat._broadcast({ type: 'typing', by: p.username || hostUser(), ts: Date.now() });
-        } else if (msg.type === 'permission_response') {
-          const me = p.username || hostUser();
-          if (!p.admin && (chat.owner || hostUser()) !== me && chat._lastCutBy !== p.username) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Ese turno lo pidió otra persona de la sala.' }));
-            return;
-          }
-          chat.answerPermission(msg.id, !!msg.allow, sanitizeAnswers(msg.answers));
-        } else if (msg.type === 'interrupt') {
-          const me = p.username || hostUser();
-          // Un participante no puede cortarle el turno a otro; el dueño queda
-          // como respaldo si quien hizo el corte cerró el navegador.
-          if (!p.admin && (chat.owner || hostUser()) !== me && chat._lastCutBy !== p.username) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Ese turno lo pidió otra persona de la sala.' }));
-            return;
-          }
-          chat.interrupt();
-        } else if (msg.type === 'set_mode') {
-          if (p.admin || (chat.owner || hostUser()) === (p.username || hostUser())) {
-            // El modo de permisos lo fija SOLO el dueño (esta guarda). Desde
-            // 2026-07-30 una sala SÍ puede correr en "Todo" (Regla 16 · Ley 5
-            // enmendada): el guard que lo prohibía se derogó a pedido de Niko.
-            chat.setMode(msg.mode);
-          }
-        } else if (msg.type === 'set_model') {
-          if (p.admin || (chat.owner || hostUser()) === (p.username || hostUser())) {
-            chat.setModelChoice(msg.model); // fix B3.3 2026-07-11: rutear por setModelChoice (valida 'auto'/VALID_MODELS + persiste modelChoice), igual que POST /api/chat/model — antes setModel directo dejaba modelChoice inconsistente
-          }
+        } catch (err) {
+          console.warn('[chat] ws message handler:', err?.message || err);
         }
       });
       ws.on('close', () => chat.detach(ws));

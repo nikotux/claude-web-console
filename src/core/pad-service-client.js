@@ -58,6 +58,7 @@ const BACKOFF_MS = Number(process.env.CWC_PAD_BACKOFF_MS) || 3000;
 const MAX_RETRIES_429 = 3;
 const CACHE_ENABLED = process.env.CWC_PAD_CACHE !== '0';
 const CACHE_TTL_MS = Number(process.env.CWC_PAD_CACHE_TTL_MS) || 30_000;
+const CACHE_IDLE_MS = 10 * 60_000;
 
 function readSessionToken(serverUrl) {
   try {
@@ -159,11 +160,14 @@ function cacheKey(url, token, urlPath) {
 }
 function cacheGet(key) {
   const hit = readCache.get(key);
-  if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) return hit.data;
+  if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) {
+    hit.lastUsed = Date.now();
+    return hit.data;
+  }
   return undefined;
 }
-function cacheSet(key, data, url, tag, urlPath) {
-  readCache.set(key, { data, ts: Date.now(), url, tag, urlPath });
+function cacheSet(key, data, url, tag, urlPath, lastUsed = Date.now()) {
+  readCache.set(key, { data, ts: Date.now(), lastUsed, url, tag, urlPath });
 }
 // Un write invalida TODAS las lecturas cacheadas de ese workspace (coarse pero
 // correcto: los writes son raros vs. los reads, y así jamás servimos algo viejo
@@ -563,23 +567,38 @@ export async function warmCache(collections = []) {
 
 // Barrido automático: refresca en background SOLO las claves ya cacheadas (lo
 // que alguien realmente usa) para captar cambios externos (otros agentes vía
-// MCP, ediciones en otra sesión) sin que el usuario pague el fetch. Con
-// intervalMs < CACHE_TTL_MS, las entradas nunca se enfrían: siempre hay un hit
-// fresco listo. Secuencial + a través del gate: no puede saturar Pad local.
+// MCP, ediciones en otra sesión) sin que el usuario pague el fetch. Las entradas
+// sin uso se podan aunque sean del host. Secuencial + a través del gate: no puede
+// saturar Pad local.
 let sweepTimer = null;
+let sweeping = false;
 export function startCacheSweep({ intervalMs = 20_000 } = {}) {
   if (!CACHE_ENABLED || sweepTimer) return null;
   sweepTimer = setInterval(async () => {
-    const hostToken = readSessionToken(DEFAULT_URL);
-    const hostTag = hostToken ? tokenTag(hostToken) : null;
-    for (const [key, entry] of [...readCache.entries()]) {
-      // Invariante C Pad per-usuario: nunca usar el token host para datos de un inquilino.
-      if (hostToken && entry.url === DEFAULT_URL && entry.tag === hostTag) {
-        const r = await doFetch('GET', entry.urlPath, { url: DEFAULT_URL, token: hostToken });
-        if (r.ok) cacheSet(key, r.data, entry.url, entry.tag, entry.urlPath);
-      } else if ((Date.now() - entry.ts) >= CACHE_TTL_MS) {
-        readCache.delete(key);
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      const now = Date.now();
+      const hostToken = readSessionToken(DEFAULT_URL);
+      const hostTag = hostToken ? tokenTag(hostToken) : null;
+      for (const [key, entry] of [...readCache.entries()]) {
+        if ((now - (entry.lastUsed || entry.ts)) > CACHE_IDLE_MS) {
+          readCache.delete(key);
+          continue;
+        }
+        // Invariante C Pad per-usuario: nunca usar el token host para datos de un inquilino.
+        if (hostToken && entry.url === DEFAULT_URL && entry.tag === hostTag) {
+          const r = await doFetch('GET', entry.urlPath, { url: DEFAULT_URL, token: hostToken });
+          if (r.ok) cacheSet(key, r.data, entry.url, entry.tag, entry.urlPath, entry.lastUsed || entry.ts);
+          else readCache.delete(key);
+        } else if ((now - entry.ts) >= CACHE_TTL_MS) {
+          readCache.delete(key);
+        }
       }
+    } catch (err) {
+      console.error('[pad-cache] barrido falló:', err?.message || err);
+    } finally {
+      sweeping = false;
     }
   }, intervalMs);
   sweepTimer.unref?.();

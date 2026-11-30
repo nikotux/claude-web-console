@@ -6,6 +6,7 @@ import { config } from '../../core/config.js';
 
 const REQUEST_TIMEOUT_MS = 15000;
 const rawPinnedFingerprint = process.env.UNIFI_CERT_SHA256?.trim() || null;
+let warnedMissingFingerprint = false;
 
 function markedError(message, mark, extra = {}) {
   const err = new Error(message);
@@ -76,6 +77,10 @@ const agent = createAgent();
 let cachedSiteId = null;
 
 function ensureConfigured() {
+  if (!rawPinnedFingerprint && !warnedMissingFingerprint) {
+    warnedMissingFingerprint = true;
+    console.warn('[unifi] UNIFI_CERT_SHA256 no está definido: TLS no valida la identidad del UDM y la API key podría enviarse a un servidor impostor');
+  }
   if (!config.unifi?.host || !config.unifi?.apiKey) {
     throw markedError(
       'Puente UniFi no configurado: falta UNIFI_HOST/UNIFI_API_KEY en .env',

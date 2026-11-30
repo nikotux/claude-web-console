@@ -15,6 +15,7 @@ import { config } from './config.js';
 
 const LOG_FILE = path.join(config.home, '.cwc-data', 'session-bus', 'delivery-log.jsonl');
 const LOG_MAX_BYTES = 2 * 1024 * 1024; // tope crudo — ver poda
+const LOG_READ_MAX_ENTRIES = 10000; // evita barridos ilimitados ante un log anómalo
 
 // Rutas por las que un mensaje llega (o no) al humano. Enum cerrado.
 //   auto-deliver  — watcher server-side inyectó el mensaje a un chat abierto+ocioso
@@ -50,17 +51,24 @@ export function logDelivery(event) {
   appendCapped(event);
 }
 
-// Últimos N eventos (para la vista "Bitácora" del panel Interfono). Solo lee.
-export function readDeliveries(limit = 100) {
+// Últimos N eventos (para la vista "Bitácora" del panel Interfono). Si se
+// pasa un predicado, sigue hacia atrás hasta reunir N eventos visibles.
+export function readDeliveries(limit = 100, predicate = null) {
   let lines;
   try { lines = fs.readFileSync(LOG_FILE, 'utf8').split('\n').filter(Boolean); }
   catch { return []; }
   const n = Math.max(1, Math.min(1000, Number(limit) || 100));
+  const visible = typeof predicate === 'function' ? predicate : null;
   const out = [];
-  for (const l of lines.slice(-n)) {
-    try { out.push(JSON.parse(l)); } catch { /* línea corrupta: se saltea */ }
+  let scanned = 0;
+  for (let i = lines.length - 1; i >= 0 && out.length < n && scanned < LOG_READ_MAX_ENTRIES; i -= 1) {
+    scanned += 1;
+    try {
+      const delivery = JSON.parse(lines[i]);
+      if (!visible || visible(delivery)) out.push(delivery);
+    } catch { /* línea corrupta o predicado fallido: se saltea */ }
   }
-  return out.reverse(); // más reciente primero
+  return out; // más reciente primero
 }
 
 export const paths = { LOG_FILE };

@@ -25,10 +25,10 @@ no tiene perfil de usuario y recibe 400 en las rutas self-service.
 | GET | `/api/sponsorship/mine` | Devuelve `{ canSponsor, tokenReady, sponsored }`; cada patrocinado incluye `{ username, todayUsd, thresholdUsd }`. |
 | POST | `/api/sponsorship/adopt` | El principal adopta `{ username }` únicamente si el target existe y sigue esperando sponsor, no es él mismo, el principal no es patrocinado y tiene listo su token propio; sin token responde `400`. |
 | POST | `/api/sponsorship/release` | El principal suelta `{ username }` sólo cuando es su sponsor actual; cualquier otro caso responde `403` sin revelar al sponsor real. |
-| POST | `/api/sponsorship/token/start` | Reserva sincrónicamente el job con `wx`, spawnea `cwc-sponsor-token-runner.js` y persiste el PID antes de responder. Si ya vive, devuelve sólo el estado público con `alreadyRunning:true`, sin PID; `child.on('error')` persiste el error de lanzamiento. El hijo corre `detached` + `unref`, por lo que sobrevive al reinicio del server. |
+| POST | `/api/sponsorship/token/start` | Reserva sincrónicamente el job con `wx`; ante un residuo muerto verifica contenido/mtime, lo retira y reintenta una vez. Tras spawnear agrega el PID sólo si la reserva propia sigue en `starting`; el hijo corre `detached` + `unref`. |
 | GET | `/api/sponsorship/token/status` | Lee `userDataDir(user)/sponsor-token-jobs/<user>.json` y devuelve exactamente `{ status, url, note, error, ready }`; NUNCA expone el token. |
 | POST | `/api/sponsorship/token/code` | Recibe `{ code }` no vacío de hasta 512 caracteres y lo escribe mode 600 en `userDataDir(user)/sponsor-token-jobs/<user>.code` sólo si el job está vivo y en `awaiting-code` o `exchanging`; en otro caso responde `409`. |
-| POST | `/api/sponsorship/token/cancel` | Escribe primero el marcador `.cancel`, envía SIGTERM al job vivo del principal, borra su `.code`, deja estado `error`/`cancelado` y devuelve `{ ok:true }`. El runner respeta el marcador: no persiste el token ni estados no terminales después de cancelar. |
+| POST | `/api/sponsorship/token/cancel` | Si el job ya está `done`, devuelve `{ ok:true }` sin tocar archivos; de lo contrario escribe `.cancel`, termina el job vivo, borra `.code` y deja estado `error`/`cancelado`. |
 | POST | `/api/sponsorship/admin/assign` | Un admin asigna `{ username, sponsor? }`; si omite `sponsor`, se usa su propio username cuando el principal lo tiene (el token maestro debe indicarlo). El sponsor designado debe tener listo su token propio, estar en estado `none` y ser distinto del target. |
 | POST | `/api/sponsorship/admin/release` | Un admin suelta `{ username }` y deja al perfil en `awaiting-sponsor`, manteniendo el fail-closed del tier patrocinado. |
 | GET | `/api/sponsorship/admin/overview` | Un admin obtiene `{ users: [{ username, tier, sponsorshipState, sponsor, canSponsor }] }`; `canSponsor` exige estado `none` y token propio listo. |
@@ -64,11 +64,9 @@ panel consume y filtra por `canSponsor`, nunca por `admin`.
   `core/users.js`.
 - `setUserSponsor()` y `setAwaitingSponsor()` persisten indirectamente en
   `users.json`; este módulo nunca lo toca directo.
-- Los jobs usan `userDataDir(username)/sponsor-token-jobs/`, resuelto por
+- Los jobs usan exclusivamente `userDataDir(username)/sponsor-token-jobs/`, resuelto por
   operación con la misma fórmula que el runner; para el host coincide con
-  `~/.cwc-data/sponsor-token-jobs/`. El server conserva fallback de LECTURA a
-  la ruta global vieja para jobs en vuelo y envía código/cancelación al
-  directorio donde encontró el job. `jobAlive()` verifica además
+  `~/.cwc-data/sponsor-token-jobs/`. No existe fallback global. `jobAlive()` verifica además
   `/proc/<pid>/cmdline` antes de considerar vivo o matar un proceso.
 
 ## Lo que más duele

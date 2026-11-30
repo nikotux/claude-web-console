@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { writeFileAtomic } from './atomic-write.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.join(__dirname, '..', '..'); // raíz del repo
@@ -831,8 +832,8 @@ export function generateInventory({ force = false, stamp = Date.now() } = {}) {
   const inv = buildInventory(stamp);
   try {
     fss.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-    fss.writeFileSync(INVENTORY_JSON, JSON.stringify(inv, null, 2), { mode: 0o600 });
-    fss.writeFileSync(INVENTORY_MD, inventoryMarkdown(inv), { mode: 0o600 });
+    writeFileAtomic(INVENTORY_JSON, JSON.stringify(inv, null, 2), { mode: 0o600 });
+    writeFileAtomic(INVENTORY_MD, inventoryMarkdown(inv), { mode: 0o600 });
   } catch (err) { console.error('[inventory] no pude escribir:', err?.message); }
   return { inventory: inv, regenerated: true };
 }

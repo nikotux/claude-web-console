@@ -61,7 +61,7 @@ export async function scanHygiene(ctx = null) {
         mcExists: !!parent,
       });
     }
-    if (mcRef && parentStatus === 'descartada') {
+    if (isLegacyCopy(item) && mcRef && parentStatus === 'descartada') {
       huerfanosDescartados.push({ ref: item.ref, title: item.title || '', mcRef });
     }
   }

@@ -186,14 +186,23 @@ async function runSend(job) {
   });
   operation.catch(() => {});
   try { await Promise.race([operation, wallTimeout]); }
-  catch (error) { throw wallExpired ? timeoutError() : error; }
+  catch (error) {
+    const failure = wallExpired ? timeoutError() : (error instanceof Error ? error : new Error(String(error)));
+    if (usedWriteTool) failure.maybeSent = true;
+    throw failure;
+  }
   finally { clearTimeout(wallTimer); }
   // Parseo del acuse
   let sent = false; let err = null;
   const fence = out.match(/```(?:json)?\s*([\s\S]*?)```/i);
   try { const j = JSON.parse(fence ? fence[1] : (out.match(/\{[\s\S]*\}/) || ['{}'])[0]); sent = j.sent === true; err = j.error || null; }
-  catch { sent = /"?sent"?\s*:\s*true/i.test(out); }
-  if (!sent) throw new Error(err || 'El modelo no confirmó el envío.');
+  catch { /* el acuse inválido nunca confirma un envío */ }
+  if (!usedWriteTool) throw new Error('El modelo no ejecutó ninguna tool de envío.');
+  if (!sent) {
+    const error = new Error(err || 'El modelo no confirmó el envío.');
+    error.maybeSent = true;
+    throw error;
+  }
   return { sent: true };
 }
 
@@ -201,6 +210,7 @@ async function main() {
   if (!id) { log('falta id'); process.exit(1); return; }
   const job = readSendJob(id);
   if (!job) { log(`job ${id} inexistente`); process.exit(0); return; }
+  if (job.status !== 'running') { log(`job ${id} ya está en estado ${job.status}: salgo.`); process.exit(0); return; }
   try {
     const result = await runSend(job);
     writeSendJobRaw(id, { ...job, status: 'done', result, error: null, updatedAt: Date.now() });
@@ -209,11 +219,14 @@ async function main() {
     if (job.contactId) { try { appendManual({ contactId: job.contactId, text: `→ [${job.channel}] ${String(job.payload?.text || '').slice(0, 300)}`, direction: 'out', channel: job.channel }); } catch { /* noop */ } }
     log(`OK job ${id} (${job.channel}/${job.action}).`);
   } catch (e) {
-    // El estado deja de ser running también en timeout: ese archivo es el lock
-    // durable del envío y así queda liberado para polling/reintento.
-    const status = e?.code === 'SEND_TIMEOUT' ? 'timeout' : 'error';
-    writeSendJobRaw(id, { ...job, status, result: null, error: String(e?.message || e).slice(0, 300), updatedAt: Date.now() });
-    appendOutbox({ channel: job.channel, action: job.action, to: job.contactId || 'externo', contactId: job.contactId, text: job.payload?.text || '', actor: job.actor, ok: false, error: String(e?.message || e).slice(0, 300) });
+    // Tras aprobar una tool de escritura, un timeout/error no demuestra que el
+    // proveedor no haya publicado. `unknown` impide tratarlo como reintento limpio.
+    const maybeSent = e?.maybeSent === true;
+    const status = maybeSent ? 'unknown' : (e?.code === 'SEND_TIMEOUT' ? 'timeout' : 'error');
+    const detail = String(e?.message || e);
+    const error = (maybeSent ? `${detail} El envío pudo haberse ejecutado; verificar antes de reintentar.` : detail).slice(0, 300);
+    writeSendJobRaw(id, { ...job, status, result: null, error, updatedAt: Date.now() });
+    appendOutbox({ channel: job.channel, action: job.action, to: job.contactId || 'externo', contactId: job.contactId, text: job.payload?.text || '', actor: job.actor, ok: false, error });
     log(`FAIL job ${id}:`, e?.message || e);
   }
 }

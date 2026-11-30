@@ -29,9 +29,11 @@ import {
 import {
   CODEX_MAX_MS,
   CODEX_JOB_TERMINAL_STATUSES,
+  assertCodexBudgetAvailable,
   codexJobLabel,
   listCodexJobs,
   newCodexJobId,
+  readCodexBudget,
   readCodexJob,
   writeCodexJob,
 } from './codex-shared.js';
@@ -134,6 +136,7 @@ export function createCodexToolServer({
   }
 
   async function launchJob({ task, fullAccess, files, cwd: selectedCwd }) {
+    assertCodexBudgetAvailable(chatId, readCodexBudget(), listCodexJobs(chatId).length);
     const id = newCodexJobId();
     const label = codexJobLabel(task);
     const writableRoots = fullAccess ? [] : (chatDir ? [chatDir] : []);

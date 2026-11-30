@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { userClaudeDir, hostUser } from './user-space.js';
+import { writeFileAtomic } from './atomic-write.js';
 
 const TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
 // client_id público del CLI de Claude Code (el mismo que usa `claude` para su
@@ -42,9 +43,7 @@ function isUsable(oauth) {
 async function writeCreds(owner, full) {
   const file = credsFile(owner);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp.${process.pid}`;
-  await fs.writeFile(tmp, JSON.stringify(full), { mode: 0o600 });
-  await fs.rename(tmp, file);
+  writeFileAtomic(file, JSON.stringify(full), { mode: 0o600 });
 }
 
 async function doRefresh(owner) {

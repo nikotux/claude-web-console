@@ -54,7 +54,7 @@ systemd y ZeroTier son estado de la instalación y no entran en su llavero.
 `probeCodexCli` ya no hardcodea esa ventana: importa `CODEX_TOKEN_TTL_MS` de
 `core/user-space.js`, la MISMA constante que usa `connections` para decidir si
 la credencial de Codex sigue viva.
-SALUD FAIL-CLOSED (2026-10-28, `console:PLAN-3493`): para inquilinos las sondas verifican la identidad propia contra el host (Infisical, gh y Pad local).
+SALUD FAIL-CLOSED (2026-10-28, `console:PLAN-3493`): para inquilinos las sondas verifican la identidad propia contra el host (Claude OAuth, Infisical, gh, Pad local y Pad cloud); una credencial copiada queda roja y, si la del host no se puede leer, la sonda conserva su estado pero marca `identidad no verificada`.
 Codex es la excepción compartida (`console:BUG-3500`): la misma cuenta es válida; solo un `auth.json` copiado del host (mismo token) queda en `danger`.
 La aceptación de
 Infisical también falla cerrada si no puede leer cualquiera de las cuentas, y
@@ -132,6 +132,8 @@ como reinicio esperado. Evidencia en vivo: los ids hostiles
 `../../etc/passwd` y `sshd` devolvieron `{error:"servicio inválido"}`; un
 reinicio real de `tolkien-console` cambió MainPID 1583782→1888835 y su status
 devolvió `{active:true,raw:"active"}`.
+Los reinicios de unidades ajenas a la consola esperan el callback de `systemctl`:
+solo responden `ok:true` al completarse y devuelven 500 con el error si falla.
 LOGIN GUIADO DE INFISICAL (`bin/cwc-infisical-login-runner.js`):
 `infisical login` sin `--domain` arranca con menú de FLECHAS (imposible
 de guiar desde la web); con `--domain <base>` (sacado de la config del

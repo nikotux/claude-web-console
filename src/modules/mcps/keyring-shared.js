@@ -80,6 +80,10 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
+function readText(file) {
+  try { return fs.readFileSync(file, 'utf8').trim() || null; } catch { return null; }
+}
+
 function normIdentity(value) {
   return String(value || '').trim().toLowerCase() || null;
 }
@@ -87,6 +91,10 @@ function normIdentity(value) {
 function sameNonEmptySecret(a, b) {
   return typeof a === 'string' && a.trim().length > 0
     && typeof b === 'string' && b.trim().length > 0 && a === b;
+}
+
+function hasNonEmptySecret(value) {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
 async function fetchPadIdentity(url, token, timeoutMs = 3000) {
@@ -364,7 +372,26 @@ export async function probeClaudeOauth(scope) {
     const expiresAt = toMs(oauth.expiresAt);
     const expiresInMs = expiresIn(expiresAt);
     const autoRefresh = true;
-    const isolatedToken = !scope.isHost && fs.existsSync(path.join(scope.claudeDir, 'oauth-token'));
+    const isolatedToken = !scope.isHost ? readText(path.join(scope.claudeDir, 'oauth-token')) : null;
+    let identityUnverified = false;
+    if (!scope.isHost) {
+      const hostClaudeDir = path.join(userSpace(hostUser()), '.claude');
+      const hostToken = readText(path.join(hostClaudeDir, 'oauth-token'));
+      const hostCreds = readJson(path.join(hostClaudeDir, '.credentials.json'));
+      const hostOauth = hostCreds?.claudeAiOauth || {};
+      const copied = sameNonEmptySecret(isolatedToken, hostToken)
+        || sameNonEmptySecret(oauth.accessToken, hostOauth.accessToken)
+        || sameNonEmptySecret(oauth.refreshToken, hostOauth.refreshToken);
+      if (copied) {
+        const detail = 'credencial del host copiada';
+        return item({ id: 'claude-oauth', family: 'engines', label: 'Claude OAuth', role: 'credencial principal de Claude Code', light: 'danger', statusLabel: 'Sin sesión', detail, dependents: ['todos los chats, runners y motores headless del usuario'], action: reconnectActionFor({ id: 'claude-oauth' }), error: detail });
+      }
+      const hasOwnOauth = hasNonEmptySecret(oauth.accessToken) || hasNonEmptySecret(oauth.refreshToken);
+      const hasOauthMetadata = !!creds?.claudeAiOauth && Object.keys(oauth).length > 0;
+      identityUnverified = (!!isolatedToken && !hostToken)
+        || (hasOwnOauth && !hostCreds)
+        || (!isolatedToken && !hasOwnOauth && hasOauthMetadata);
+    }
     if (expiresAt == null && isolatedToken) {
       return item({
         id: 'claude-oauth',
@@ -373,7 +400,7 @@ export async function probeClaudeOauth(scope) {
         role: 'credencial principal de Claude Code',
         light: 'ok',
         statusLabel: 'Configurado',
-        detail: 'token propio del usuario presente · vencimiento no expuesto',
+        detail: `token propio del usuario presente · vencimiento no expuesto${identityUnverified ? ' · identidad no verificada' : ''}`,
         dependents: ['todos los chats, runners y motores headless del usuario'],
         action: reconnectActionFor({ id: 'claude-oauth' }),
       });
@@ -387,7 +414,7 @@ export async function probeClaudeOauth(scope) {
       role: 'credencial principal de Claude Code',
       light,
       statusLabel: expiresAt == null ? 'Sin sesión' : statusFromLight(light, { autoRefresh }),
-      detail: `${subscription} · se renueva solo (${durationText(expiresInMs)})`,
+      detail: `${subscription} · se renueva solo (${durationText(expiresInMs)})${identityUnverified ? ' · identidad no verificada' : ''}`,
       autoRefresh,
       expiresAt,
       expiresInMs,
@@ -446,6 +473,22 @@ export async function probePadCloud(scope) {
     const oauth = creds?.mcpOAuth || {};
     const entries = Object.entries(oauth);
     const found = entries.find(([k]) => k.startsWith('pad|')) || entries.find(([k]) => k.startsWith('pad-cloud-backup|'));
+    let identityUnverified = false;
+    if (!scope.isHost && found) {
+      const hostCreds = readJson(path.join(userSpace(hostUser()), '.claude', '.credentials.json'));
+      const hostEntries = Object.entries(hostCreds?.mcpOAuth || {})
+        .filter(([k]) => k.startsWith('pad|') || k.startsWith('pad-cloud-backup|'));
+      const copied = hostEntries.some(([, hostEntry]) => (
+        sameNonEmptySecret(found[1]?.accessToken, hostEntry?.accessToken)
+        || sameNonEmptySecret(found[1]?.refreshToken, hostEntry?.refreshToken)
+      ));
+      if (copied) {
+        const detail = 'credencial del host copiada';
+        return item({ id: 'pad-cloud', family: 'keys', label: 'Pad Cloud OAuth', role: 'credencial MCP del Pad remoto', light: 'danger', statusLabel: 'Sin sesión', detail, dependents: ['dashboard de PRs de Tolkien (tickets/pad-client.js)'], action: reconnectActionFor({ id: 'pad-cloud', dependents: ['dashboard de PRs de Tolkien (tickets/pad-client.js)'] }), error: detail });
+      }
+      const hasOwnTokens = hasNonEmptySecret(found[1]?.accessToken) || hasNonEmptySecret(found[1]?.refreshToken);
+      identityUnverified = !hasOwnTokens || !hostCreds || hostEntries.length === 0;
+    }
     const expiresAt = toMs(found?.[1]?.expiresAt);
     const expiresInMs = expiresIn(expiresAt);
     const autoRefresh = true;
@@ -460,7 +503,7 @@ export async function probePadCloud(scope) {
       role: 'credencial MCP del Pad remoto',
       light,
       statusLabel: found ? statusFromLight(light, { autoRefresh }) : 'Sin sesión',
-      detail: found ? detail : 'No hay OAuth de Pad registrado; reconectalo desde este panel.',
+      detail: found ? `${detail}${identityUnverified ? ' · identidad no verificada' : ''}` : 'No hay OAuth de Pad registrado; reconectalo desde este panel.',
       autoRefresh,
       expiresAt,
       expiresInMs,

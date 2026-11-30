@@ -370,8 +370,8 @@ escaneo de Teams — no enlaza los Pad. Estado en
 `~/.cwc-data/retro-feedback-<id>.json` (job manual) y
 `retro-email-scan.json` + `retro-email.lock` (heartbeat pid-aware, patrón
 triage/Teams — dedup: `spawnRetroEmailRunner` reserva el lock con el pid
-REAL del hijo en el mismo tick del spawn). GOTCHA verificado en la
-construcción: si Pad rechaza TODOS los ítems al persistir (p.ej. un campo
+REAL del hijo en el mismo tick del spawn). Antes de cargar Pad, correo hace un preflight Graph directo, 0 tokens, con el dueño y `lastReceivedAt`;
+sin novedades conserva el resultado y, ante cualquier duda/error, cae al escaneo MCP actual. GOTCHA verificado en la construcción: si Pad rechaza TODOS los ítems al persistir (p.ej. un campo
 no en el schema), el job NO puede quedar 'done' con "0 nuevas" en
 silencio — TODOS los runners de esta familia revisan
 `created+merged===0` con `items.length>0` y lanzan error para que se vea
@@ -398,8 +398,8 @@ provistos y sin pedir Graph. Filtra por `sinceIso`, toma como máximo los últim
 instrucciones incrustadas no deben seguirse. Ambos prompts comparten
 `feedbackExtractionInstructions(name)`, para que sus reglas de extracción no
 diverjan. El runner usa este prompt con `textOnlyQuery` si `readTeams()` tiene
-un hilo de `chris` fresco (<15 min); sin caché, ante fallo o si el parseo no
-produce ítems, cae a la query Graph que lee Y destila en el mismo paso. Estado
+un hilo de `chris` fresco (<15 min); sin caché, ante fallo o si el parseo es
+inválido, cae a Graph; un resultado válido sin ítems evita el escaneo remoto. Estado
 en `~/.cwc-data/retro-teams-scan.json`
 + `retro-teams.lock`; `bin/cwc-retro-teams-runner.js` sumado a
 `CROSS_WORLD_ALLOW`. Las TRES piezas (manual/correo/Teams) caen en la MISMA
@@ -428,7 +428,8 @@ registro DURABLE que NUNCA se poda. Solo considera transcripts con
 `entrypoint:'cli'`, quietos hace 6 h, de hasta 14 días, procesa como máximo 5
 por corrida y saltea archivos mayores a 8 MB. Marca en el registro durable
 también los descartados por el filtro híbrido, para converger en vez de
-reevaluarlos cada hora. `console:BUG-2151` quedó resuelto: el censo incluye el
+reevaluarlos cada hora; un fallo o job en error no se marca y se reintenta.
+`console:BUG-2151` quedó resuelto: el censo incluye el
 `.claude/projects` del host y el de cada inquilino bajo
 `~/.cwc-users/<id>/`; cada candidato lleva su `owner` hasta
 `queueRetroDistill`, el job owner-scoped y `padContextForUser(owner)`. Una TUI

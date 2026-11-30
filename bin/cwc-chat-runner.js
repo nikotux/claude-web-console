@@ -544,7 +544,9 @@ function startEngine() {
     });
   }
   try {
-    if (isConsoleCwd(CWD)) mcpServers.unifi = createUnifiToolServer();
+    if (isConsoleCwd(CWD)) {
+      mcpServers.unifi = createUnifiToolServer({ owner: OWNER || hostUser(), isHostOrAdmin: !IS_TENANT });
+    }
   } catch (e) {
     console.error('[runner] no se pudo cargar la tool unifi:', e?.message);
   }
@@ -765,10 +767,12 @@ function askPermission(toolName, toolInput, ctx) {
       emit({ type: 'permission_closed', id, allow: false, reason: 'timeout' });
     }, PERMISSION_TIMEOUT_MS);
     ctx?.signal?.addEventListener?.('abort', () => {
+      const wasPending = pendingPerms.has(id);
       clearTimeout(timer);
       pendingPerms.delete(id);
       resolve({ behavior: 'deny', message: 'Cancelado.' });
-    });
+      if (wasPending) emit({ type: 'permission_closed', id, allow: false, reason: 'cancelled' });
+    }, { once: true });
     pendingPerms.set(id, { resolve, timer, input: toolInput });
     emit({
       type: 'permission_request', id, tool: toolName,

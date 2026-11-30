@@ -76,7 +76,11 @@ export default {
       if (!isAdmin(req)) return res.status(403).json({ error: 'Requiere administrador.' });
       try {
         const result = await scanToPad();
-        res.status(result.ok === false ? 502 : 200).json(result);
+        const partial = result.ok === false && Number.isFinite(result.total);
+        res.status(partial ? 207 : (result.ok === false ? 502 : 200)).json({
+          ...result,
+          ...(partial ? { partial: true } : {}),
+        });
       } catch (err) { sendError(res, err); }
     });
 

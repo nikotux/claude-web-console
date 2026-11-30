@@ -537,11 +537,11 @@ export async function reapEnvs({ idleMs, closedChatIds = [], activeChatIds = [] 
 
 export function spawnEnvProvision(id) {
   assertSafeId(id);
-  const dir = path.join(ENVS_DIR, id);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const logFile = path.join(dir, 'provision.log');
-  const logFd = fs.openSync(logFile, 'a');
+  const logFile = path.join(ENVS_DIR, id, 'provision.log');
+  let logFd;
   try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
+    logFd = fs.openSync(logFile, 'a');
     const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cwc-tolkien-env-runner.js'), id], {
       detached: true, stdio: ['ignore', logFd, logFd], env: process.env,
     });
@@ -550,10 +550,12 @@ export function spawnEnvProvision(id) {
       try { patchEnv(id, { status: 'error', error: 'No se pudo iniciar el runner de entorno.' }); } catch { /* noop */ }
     });
     child.unref();
+    return true;
   } catch (err) {
     try { fs.appendFileSync(logFile, `[${new Date().toISOString()}] spawn THROW: ${err?.message || err}\n`); } catch { /* noop */ }
     try { patchEnv(id, { status: 'error', error: 'No se pudo iniciar el runner de entorno.' }); } catch { /* noop */ }
+    return false;
   } finally {
-    fs.closeSync(logFd);
+    try { if (logFd !== undefined) fs.closeSync(logFd); } catch { /* noop */ }
   }
 }

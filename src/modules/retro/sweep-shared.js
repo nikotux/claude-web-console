@@ -379,6 +379,7 @@ export async function sweepTuiTranscripts({
   const candidates = [];
   let queued = 0;
   let trivial = 0;
+  let failed = 0;
 
   if (dryRun) {
     for (const item of selected) {
@@ -394,6 +395,7 @@ export async function sweepTuiTranscripts({
   } else {
     for (const item of selected) {
       let job = null;
+      let queueFailed = false;
       try {
         await queueRetroDistill({
           cwd: item.cwd,
@@ -402,8 +404,21 @@ export async function sweepTuiTranscripts({
           owner: item.owner === hostUser() ? null : item.owner,
           claudeDir: item.claudeDir,
         });
-      } catch { /* una sesión fallida no bloquea las demás */ }
+      } catch { queueFailed = true; }
       job = readRetroJob(retroJobId(item.sessionId), item.owner);
+      if (queueFailed || job?.status === 'error') {
+        failed += 1;
+        candidates.push({
+          sessionId: item.sessionId,
+          owner: item.owner,
+          cwd: item.cwd,
+          title: item.title,
+          mtimeMs: item.mtimeMs,
+          queued: false,
+          error: true,
+        });
+        continue; // no sellar: la próxima corrida debe reintentar esta sesión
+      }
       const didQueue = !!job;
       if (didQueue) queued += 1;
       else trivial += 1;
@@ -435,6 +450,7 @@ export async function sweepTuiTranscripts({
     cli: items.length,
     queued,
     trivial,
+    failed,
     skipped,
     pendientes,
     candidates,

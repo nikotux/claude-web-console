@@ -4,16 +4,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { isAdmin, principalOf } from '../../core/auth.js';
+import { config } from '../../core/config.js';
 import { hostUser, userDataDir } from '../../core/user-space.js';
 import { manager } from '../chat/index.js';
 import { status as tolkienStatus, opBranches } from '../tolkien/index.js';
 import { readRefreshJob, refreshStatus } from '../tolkien/refresh-shared.js';
 import { listEnvs, getEnv, getEnvByChat, isEnvAlive } from '../tolkien/env-store.js';
 import {
-  CATALOG_CONTRACT_VERSION, getOp, listOpIds, resolveOptions, validateParams,
+  CATALOG_CONTRACT_VERSION, getOp, listOpIds, OptionsUnavailableError,
+  resolveOptions, validateParams,
 } from './catalog.js';
 import {
-  ESTADOS, crearPeticion, leerPeticion, listarPeticiones, transicionar,
+  ESTADOS, computeFingerprint, crearPeticion, leerPeticion, listarPeticiones, transicionar,
   caducarVencidas, caducarEjecutandoVencidas, marcarRelanzamiento,
 } from './store.js';
 import { salaChat, salaVisiblePara } from './sala-access.js';
@@ -57,10 +59,35 @@ const RUNNER = path.resolve(
 );
 
 function envVisadoRunner(dataDir) {
-  // El runner es host-authority: ejecuta con la autoridad del aprobador fuera
-  // de la sala (Ley 3 bis) y necesita el .env completo. Una allowlist exige
-  // inventariar antes todas las variables que consumen los op* de Tolkien.
-  return { ...process.env, CWC_DATA_DIR: dataDir };
+  const env = {};
+  const exactas = [
+    'PATH', 'HOME', 'USER', 'LANG', 'TZ', 'NODE_ENV',
+    'SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+    // config.js exige CWC_TOKEN aun cuando el runner no autentica requests.
+    'CWC_TOKEN', 'CWC_HOME', 'CWC_HOST_USER', 'CWC_PROJECT_DIR', 'CWC_PROJECT_NAME',
+    'CWC_ZT_IFACE',
+    // Las operaciones/descendientes de Tolkien leen estas variantes de DB,
+    // puertos, identidad dev y límites de entornos.
+    'CWC_TOLKIEN_DB_PORT', 'CWC_TOLKIEN_DB_NAME', 'CWC_TOLKIEN_INFISICAL_ID',
+    'CWC_TOLKIEN_TEMPLATE_DB', 'CWC_TOLKIEN_ENV_PORTS', 'CWC_TOLKIEN_MAX_ENVS',
+    'CWC_TOLKIEN_LOGIN_EMAIL',
+    // opPushEnvBranch usa gh; se conservan sus dos credenciales env estándar
+    // por si esta instalación no usa el keyring de HOME.
+    'GH_TOKEN', 'GITHUB_TOKEN',
+  ];
+  for (const key of exactas) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.startsWith('LC_') || key.startsWith('INFISICAL_')) env[key] = value;
+  }
+
+  env.CWC_DATA_DIR = dataDir;
+  env.CWC_SERVER_DATA_DIR = process.env.CWC_DATA_DIR?.trim() || userDataDir(hostUser());
+  // dotenv/config se importa transitivamente desde Tolkien. Sin este override
+  // volvería a cargar TODO .env y anularía la allowlist del spawn.
+  env.DOTENV_CONFIG_PATH = '/dev/null';
+  return env;
 }
 
 // Dispara la ejecución en un proceso DESACOPLADO (regla dura 2): la operación
@@ -152,6 +179,18 @@ function responderError(res, status, error, code, detail) {
 function rutaAsync(handler) {
   return (req, res) => {
     Promise.resolve(handler(req, res)).catch((err) => {
+      if (err instanceof OptionsUnavailableError) {
+        console.warn('[visado] Opciones temporalmente no disponibles:', err.cause?.message || err.message);
+        if (!res.headersSent) {
+          responderError(
+            res,
+            503,
+            'No se pudieron resolver las opciones de la operación. Reintentá en unos instantes.',
+            err.code,
+          );
+        }
+        return;
+      }
       console.error('[visado] Error HTTP:', err);
       if (!res.headersSent) {
         responderError(res, 500, 'No se pudo procesar la solicitud.', 'error_interno');
@@ -313,6 +352,21 @@ export default {
         return responderError(res, 400, 'Operación desconocida.', 'op_desconocida');
       }
 
+      const dataDir = dataDirDeLaSala(chat);
+      caducarVencidas(dataDir);
+      const pendientes = listarPeticiones(dataDir, {
+        salaId,
+        estado: ESTADOS.PENDIENTE,
+      }).filter((peticion) => peticion.solicitante?.userId === user);
+      if (pendientes.length >= 10) {
+        return responderError(
+          res,
+          429,
+          'Ya tenés 10 peticiones pendientes en esta sala.',
+          'demasiadas_pendientes',
+        );
+      }
+
       const validado = await validateParams(opId, params, { salaId });
       if (!validado.ok) {
         return responderError(
@@ -327,15 +381,30 @@ export default {
       // El motivo es solo texto para mostrar: no participa de gates, despacho,
       // renderizado de comandos ni ninguna otra decisión de seguridad.
       const motivo = typeof req.body?.motivo === 'string' ? req.body.motivo.slice(0, 2000) : '';
-      const dataDir = dataDirDeLaSala(chat);
+      const opcionesMostradas = await resolveOptions(opId, { salaId });
+      // Releer inmediatamente antes de la escritura cierra la ventana abierta
+      // por los awaits anteriores: no hay otro await entre este conteo y crear.
+      const pendientesVigentes = listarPeticiones(dataDir, {
+        salaId,
+        estado: ESTADOS.PENDIENTE,
+      }).filter((peticion) => peticion.solicitante?.userId === user);
+      if (pendientesVigentes.length >= 10) {
+        return responderError(
+          res,
+          429,
+          'Ya tenés 10 peticiones pendientes en esta sala.',
+          'demasiadas_pendientes',
+        );
+      }
       const peticion = crearPeticion(dataDir, {
         salaId,
         opId,
         params: validado.params,
         motivo,
-        solicitante: { userId: user, nombre: user },
-        opcionesMostradas: await resolveOptions(opId, { salaId }),
+        solicitante: { userId: user, nombre: user, tipo: principalOf(req)?.type || 'user' },
+        opcionesMostradas,
         v: CATALOG_CONTRACT_VERSION,
+        fingerprintSecret: config.token,
       });
       // label, operacion y advertencias son derivados de catálogo solo al servir:
       // el expediente persistido conserva opId + params + fingerprint como verdad.
@@ -354,7 +423,7 @@ export default {
         const dataDir = dataDirDeLaSala(chat);
         caducarVencidas(dataDir);
         caducarEjecutandoVencidas(dataDir);
-        relanzarAprobadas(dataDir);
+        if ((chat.owner || hostUser()) === user) relanzarAprobadas(dataDir);
         return res.json(listarPeticiones(dataDir, { salaId }).map(conRender));
       }
 
@@ -406,6 +475,29 @@ export default {
           'huella_no_coincide',
         );
       }
+      let huellaPendiente;
+      try {
+        huellaPendiente = computeFingerprint(
+          peticion.opId,
+          peticion.params,
+          {
+            salaId: peticion.salaId,
+            solicitante: peticion.solicitante,
+            aprobador: null,
+          },
+          config.token,
+        );
+      } catch {
+        huellaPendiente = null;
+      }
+      if (huellaPendiente !== peticion.fingerprint) {
+        return responderError(
+          res,
+          409,
+          'La huella de la petición no es válida.',
+          'huella_invalida',
+        );
+      }
 
       const op = getOp(peticion.opId);
       if (!op) {
@@ -447,13 +539,29 @@ export default {
         );
       }
 
+      const aprobador = {
+        userId: user,
+        nombre: user,
+        tipo: principalOf(req)?.type || 'user',
+      };
+      const fingerprint = computeFingerprint(
+        peticion.opId,
+        validado.params,
+        {
+          salaId: peticion.salaId,
+          solicitante: peticion.solicitante,
+          aprobador,
+        },
+        config.token,
+      );
       const resultado = transicionar(
         dataDir,
         peticion.id,
         [ESTADOS.PENDIENTE],
         ESTADOS.APROBADA,
         {
-          aprobador: { userId: user, nombre: user },
+          aprobador,
+          fingerprint,
           decididoAt: Date.now(),
         },
       );

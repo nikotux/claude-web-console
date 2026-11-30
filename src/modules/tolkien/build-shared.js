@@ -144,9 +144,10 @@ export function postpullStatus(job) {
 }
 
 export function spawnPostpullRunner() {
-  fs.mkdirSync(path.dirname(POSTPULL_LOG_FILE), { recursive: true, mode: 0o700 });
-  const logFd = fs.openSync(POSTPULL_LOG_FILE, 'a');
+  let logFd;
   try {
+    fs.mkdirSync(path.dirname(POSTPULL_LOG_FILE), { recursive: true, mode: 0o700 });
+    logFd = fs.openSync(POSTPULL_LOG_FILE, 'a');
     const child = spawn(process.execPath, [POSTPULL_RUNNER], {
       detached: true,
       stdio: ['ignore', logFd, logFd],
@@ -160,13 +161,15 @@ export function spawnPostpullRunner() {
       } catch { /* noop */ }
     });
     child.unref();
+    return true;
   } catch (err) {
     try { fs.appendFileSync(POSTPULL_LOG_FILE, `[${new Date().toISOString()}] spawn THROW: ${err?.message || err}\n`); } catch { /* noop */ }
     try {
       const job = readPostpullJob();
       if (job?.running) writePostpullJob({ ...job, running: false, error: 'No se pudo iniciar el runner post-pull.', finishedAt: Date.now() });
     } catch { /* noop */ }
+    return false;
   } finally {
-    fs.closeSync(logFd);
+    try { if (logFd !== undefined) fs.closeSync(logFd); } catch { /* noop */ }
   }
 }

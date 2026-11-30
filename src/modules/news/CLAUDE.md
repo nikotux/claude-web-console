@@ -46,9 +46,8 @@ bloque interno `tech`.
 ## Runner y seguridad
 
 `bin/cwc-news-runner.js` corre detached+unref y persiste el resultado, por lo
-que sobrevive a un reinicio de la web. Usa `sonnet`, hasta 30 turnos y timeout
-duro de 8 minutos, publica como máximo 6 entradas por corrida y usa `cwd` en la
-raíz de Mi Consola.
+que sobrevive a un reinicio de la web. Usa `sonnet`, hasta 18 turnos y timeout duro de 8 minutos; recibe el diff y extractos acotados de las fichas tocadas.
+Antes de publicar valida el cursor y omite rangos ya presentes; publica como máximo 6 entradas por corrida y usa `cwd` en la raíz.
 El spawn usa `requesterSdkEnv`: conserva jobs, locks y repo del host, pero el
 SDK consume la cuenta de Claude del admin que disparó la generación.
 

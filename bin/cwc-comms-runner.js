@@ -73,9 +73,10 @@ function threadsForPr(det, contacts, self, myLogin) {
       kind: e.kind,
       url: det.url,
       fromContact: e.login === gl,
+      fromMe: e.login === me,
     }));
-    if (requested && !messages.length) {
-      messages.push({ author: meName, login: me, ts: ts(det.updatedAt) || Date.now(), text: `Revisión solicitada a ${c.name} en el PR #${det.number}.`, kind: 'request', url: det.url, fromContact: false });
+    if (requested && !messages.some((m) => m.fromMe || m.fromContact)) {
+      messages.push({ author: meName, login: me, ts: ts(det.updatedAt) || Date.now(), text: `Revisión solicitada a ${c.name} en el PR #${det.number}.`, kind: 'request', url: det.url, fromContact: false, fromMe: true });
     }
     if (!messages.length) continue;
     out.push({

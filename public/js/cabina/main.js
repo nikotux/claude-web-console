@@ -1,4 +1,4 @@
-import { icon as uiIcon } from '../ui/icons.js';
+import { icon as sharedIcon } from '../ui/icons.js';
 import { t, getLang, setLang, initI18n, applyI18n } from '../ui/i18n.js';
 
 const VIEW_MODULES = {
@@ -18,6 +18,8 @@ let navigationGeneration = 0;
 let currentIdentity = null;
 let creatingConversation = false;
 let requestingLifeline = false;
+
+const icon = (name, options = {}) => sharedIcon(name, { size: 16, ...options });
 
 function backendMessage(payload, fallback) {
   if (payload && typeof payload === 'object') return payload.error || payload.message || fallback;
@@ -69,18 +71,6 @@ function fmtDate(timestamp) {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date);
-}
-
-function icon(name) {
-  const paths = {
-    back: '<path d="M14 8H3m4-4L3 8l4 4"></path>',
-    search: '<rect x="2" y="2" width="9" height="9"></rect><path d="M12 12l4 4"></path>',
-    send: '<path d="M2 3l13 5-13 5 3-5z"></path><path d="M5 8h10"></path>',
-    warning: '<path d="M8 1l7 14H1z"></path><path d="M8 6v4"></path>',
-    rest: '<polygon points="8,2 14,8 8,14 2,8"></polygon>',
-  };
-  const body = paths[name] || '<circle cx="8" cy="8" r="5"></circle>';
-  return `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter" aria-hidden="true">${body}</svg>`;
 }
 
 function readRoute() {
@@ -276,7 +266,7 @@ async function logout(confirmBox, button) {
 
 function hydrateAccountIcons() {
   document.querySelectorAll('[data-cabina-account-icon]').forEach((button) => {
-    button.innerHTML = uiIcon(button.dataset.cabinaAccountIcon, { size: 18 });
+    button.innerHTML = icon(button.dataset.cabinaAccountIcon, { size: 18 });
     button.setAttribute('aria-label', button.title);
   });
   const langButton = document.querySelector('[data-cabina-lang]');
@@ -285,7 +275,7 @@ function hydrateAccountIcons() {
   const nextTitle = currentLang === 'en'
     ? t('cabina.shell.language.switchToSpanish', 'Cambiar a español')
     : t('cabina.shell.language.switchToEnglish', 'Cambiar a inglés');
-  langButton.innerHTML = uiIcon('language', { size: 16 });
+  langButton.innerHTML = icon('language', { size: 16 });
   const code = document.createElement('span');
   code.textContent = currentLang.toUpperCase();
   langButton.appendChild(code);

@@ -53,18 +53,22 @@ export function isTeamsFeedbackScanRunning(owner = null) { return !!readTeamsFbL
 export function spawnRetroTeamsRunner(owner) {
   ensureDir(owner);
   const logFile = logFileFor(owner);
-  const logFd = fss.openSync(logFile, 'a');
-  const child = spawn(process.execPath, [RUNNER], {
-    detached: true, stdio: ['ignore', logFd, logFd],
-    env: retroRunnerEnvFor(owner, { missingOauthMessage: 'Necesitás conectar tu cuenta de Claude para traer feedback de Teams.' }),
-  });
-  writeTeamsFbLock({ pid: child.pid }, owner);
-  child.on('error', (err) => {
-    try { fss.appendFileSync(logFile, `[${new Date().toISOString()}] spawn FAIL: ${err?.message || err}\n`); } catch { /* noop */ }
-    try { clearTeamsFbLock(owner); } catch { /* noop */ }
-  });
-  child.unref();
-  fss.closeSync(logFd);
+  let logFd = null;
+  try {
+    logFd = fss.openSync(logFile, 'a');
+    const child = spawn(process.execPath, [RUNNER], {
+      detached: true, stdio: ['ignore', logFd, logFd],
+      env: retroRunnerEnvFor(owner, { missingOauthMessage: 'Necesitás conectar tu cuenta de Claude para traer feedback de Teams.' }),
+    });
+    writeTeamsFbLock({ pid: child.pid }, owner);
+    child.on('error', (err) => {
+      try { fss.appendFileSync(logFile, `[${new Date().toISOString()}] spawn FAIL: ${err?.message || err}\n`); } catch { /* noop */ }
+      try { clearTeamsFbLock(owner); } catch { /* noop */ }
+    });
+    child.unref();
+  } finally {
+    if (logFd !== null) { try { fss.closeSync(logFd); } catch { /* noop */ } }
+  }
 }
 
 function feedbackExtractionInstructions(name) {

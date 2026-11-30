@@ -1036,6 +1036,9 @@ const limitsCaches = new Map();
 // consulta seguido (compartido con el propio CLI). Con el poll del pie cada 5 s,
 // esto hace que solo ~1 de cada 24 lecturas golpee de verdad a Anthropic.
 const LIMITS_TTL_MS = 120000;
+// Un estado unavailable no se persiste, pero se retiene brevemente en memoria
+// para que el polling no reintente OAuth contra Anthropic cada 5 s.
+const LIMITS_UNAVAILABLE_TTL_MS = 45000;
 const LIMITS_AUTH_EXPIRED_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 // Promesa compartida por usuario: evita fetchPlanLimits() concurrentes (p.ej. dos
 // requests casi simultáneas que pasan el check de TTL antes de que la
@@ -1052,6 +1055,10 @@ function ownerOf(req, res) {
   }
 }
 
+function queryFlag(value) {
+  return value === '1' || value === 'true';
+}
+
 export default {
   name: 'tokens',
 
@@ -1066,7 +1073,7 @@ export default {
       const owner = ownerOf(req, res);
       if (!owner) return;
       try {
-        res.json(publicSummary(await cachedSummary(!!req.query.fresh, owner)));
+        res.json(publicSummary(await cachedSummary(queryFlag(req.query.fresh), owner)));
       } catch (err) {
         res.status(500).json({ error: 'No se pudo calcular el uso de tokens.' });
       }
@@ -1121,7 +1128,7 @@ export default {
       const project = ['all', 'consola', 'tolkien', 'otros', 'aprendizaje'].includes(req.query.project) ? req.query.project : 'all';
       try {
         if (range === 'day') {
-          const sum = await cachedSummary(!!req.query.fresh, owner);
+          const sum = await cachedSummary(queryFlag(req.query.fresh), owner);
           const s = sum.hourlyToday?.[project] || sum.hourlyToday?.all || buildSeries('day', []);
           return res.json({ ...s, project, updatedAt: sum.updatedAt });
         }
@@ -1140,7 +1147,7 @@ export default {
       // Reloj MONOTÓNICO (como /summary): Date.now() retrocede con ajustes
       // NTP y dejaba el caché de límites "fresco" para siempre.
       const now = Number(process.hrtime.bigint()) / 1e6;
-      const fresh = !!req.query.fresh;
+      const fresh = queryFlag(req.query.fresh);
       // Bloque de Codex: best-effort, EN PARALELO con la lógica de Claude — su
       // propia caché/TTL/fallback; null si nunca hubo dato (la sección no sale).
       // Nunca lanza, así que jamás afecta el status de esta respuesta.
@@ -1149,15 +1156,25 @@ export default {
         return res.json({ ...slot.data, codex: await codexP });
       }
       try {
-        if (!slot.promise) {
+        const cachedUnavailable = !fresh && slot.unavailableData
+          && now - slot.unavailableAt < LIMITS_UNAVAILABLE_TTL_MS
+          ? slot.unavailableData
+          : null;
+        if (!cachedUnavailable && !slot.promise) {
           slot.promise = fetchPlanLimits(owner)
             .then((result) => {
-              if (result.unavailable) return result;
+              if (result.unavailable) {
+                slot.unavailableData = result;
+                slot.unavailableAt = Number(process.hrtime.bigint()) / 1e6;
+                return result;
+              }
               // Igual que en /summary: solo la promesa que construyó el
               // resultado actualiza limitsAt, para que el TTL se cuente
               // desde el momento real de la construcción.
               slot.data = result;
               slot.at = Number(process.hrtime.bigint()) / 1e6;
+              slot.unavailableData = null;
+              slot.unavailableAt = 0;
               // Persiste el último snapshot BUENO a disco (async, no bloquea
               // la respuesta): sobrevive a reinicios del server y sirve de
               // fallback ante un 429/corte de red posterior.
@@ -1168,7 +1185,7 @@ export default {
               slot.promise = null;
             });
         }
-        const result = await withLocalUsage(await slot.promise, owner);
+        const result = await withLocalUsage(cachedUnavailable || await slot.promise, owner);
         if (result?.unavailable && result.authExpired) {
           const snap = slot.data || await readPersistedLimits(owner);
           const fresh24h = snap?.updatedAt

@@ -17,10 +17,9 @@ Se conservan `learningId` en el shell y su aceptación por el backend de Chat.
 `core/pad-service-client.js` para las colecciones locales
 `temas-de-aprendizaje` y `rutas-de-aprendizaje`, `core/atomic-write.js`
 para escribir el log atómicamente y `core/user-space.js` para resolver dueño y
-directorio por operación. El read-modify-write de actividad se serializa entre
-procesos con el lock vecino `learning-activity.json.lock`; conserva el JSON
-existente como formato público. No congelar rutas del host ni cambiar el
-aislamiento por usuario.
+directorio por operación. Temas y rutas usan locks por ref en `learning-locks/`;
+el log usa `learning-activity.json.lock`; ambos esperan asíncronamente y recuperan stale.
+El JSON público no cambia. No congelar rutas del host ni cambiar el aislamiento por usuario.
 
 Los helpers de análisis, contexto, explicaciones y registro de session ids
 quedaron archivados. `tokens/index.js` sigue leyendo el histórico

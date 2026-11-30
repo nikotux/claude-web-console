@@ -37,8 +37,10 @@
 // `extractSessionWork()` (mismo archivo) es PURA respecto de meta-store/Pad:
 // lee un transcript .jsonl desde el claudeDir ya resuelto para su dueño.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { encodeCwd } from '../../core/claude-model.js';
+import { resolveDataDir } from '../../core/data-dir.js';
 import {
   findItemByTitle, createItem, updateItem, listLinks, addLink,
 } from '../../core/pad-service-client.js';
@@ -51,6 +53,8 @@ const CDT_SUN = 'ARQUI-1274';
 const HISTORY_MAX = 40;     // tope de entradas de histórico por ítem
 const CONTEXT_MAX = 20000;  // tope de chars del contexto adicional
 const SUMMARY_MAX = 4000;
+const META_LOCK_STALE_MS = 30_000;
+const META_LOCK_RETRY_MS = 50;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 let resolveClaudeDirForOwner = null;
 const metaMutationQueues = new Map();
@@ -63,10 +67,96 @@ export function setTicketClaudeDirResolver(resolver) {
 
 function keyOf(id) { return String(id); }
 function blankEntry() { return { contextoAdicional: '', contextoAt: null, historico: [] }; }
+
+function metaLockPath(queueKey) {
+  const hash = crypto.createHash('sha256').update(queueKey).digest('hex').slice(0, 32);
+  return path.join(resolveDataDir(), 'locks', `ticket-meta-${hash}.lock`);
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readLockTimestamp(lockFile) {
+  try {
+    const raw = await fs.promises.readFile(lockFile, 'utf8');
+    const data = JSON.parse(raw);
+    if (Number.isFinite(data?.ts)) return data.ts;
+  } catch { /* lock incompleto o retirado entre lecturas */ }
+  try { return (await fs.promises.stat(lockFile)).mtimeMs; } catch { return null; }
+}
+
+async function acquireMetaFileLock(queueKey) {
+  const lockFile = metaLockPath(queueKey);
+  await fs.promises.mkdir(path.dirname(lockFile), { recursive: true, mode: 0o700 });
+  const owner = { pid: process.pid, token: crypto.randomUUID() };
+  while (true) {
+    try {
+      const handle = await fs.promises.open(lockFile, 'wx', 0o600);
+      const payload = { ...owner, ts: Date.now() };
+      try { await handle.writeFile(`${JSON.stringify(payload)}\n`); } finally { await handle.close(); }
+      return { lockFile, token: owner.token };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+
+    const ts = await readLockTimestamp(lockFile);
+    if (ts != null && Date.now() - ts > META_LOCK_STALE_MS) {
+      // Renombrar primero: dos procesos no pueden robar/borrar el mismo lock stale.
+      const staleFile = `${lockFile}.stale-${process.pid}-${crypto.randomUUID()}`;
+      try {
+        await fs.promises.rename(lockFile, staleFile);
+        await fs.promises.unlink(staleFile).catch(() => {});
+        continue;
+      } catch (err) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
+    }
+    await wait(META_LOCK_RETRY_MS + Math.floor(Math.random() * META_LOCK_RETRY_MS));
+  }
+}
+
+async function releaseMetaFileLock(lock) {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(lock.lockFile, 'utf8'));
+    if (data?.token === lock.token) await fs.promises.unlink(lock.lockFile);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') console.warn('[tickets] no pude liberar lock de metadata:', err?.message || err);
+  }
+}
+
+async function refreshMetaFileLock(lock) {
+  let handle;
+  try {
+    handle = await fs.promises.open(lock.lockFile, 'r+');
+    const data = JSON.parse(await handle.readFile('utf8'));
+    if (data?.token !== lock.token) return;
+    const payload = Buffer.from(`${JSON.stringify({ ...data, ts: Date.now() })}\n`);
+    await handle.write(payload, 0, payload.length, 0);
+    await handle.truncate(payload.length);
+  } catch { /* ya fue liberado o robado */ }
+  finally { if (handle) await handle.close().catch(() => {}); }
+}
+
+async function withMetaFileLock(queueKey, task) {
+  const lock = await acquireMetaFileLock(queueKey);
+  // Pad puede demorar varios requests; refrescar evita robar un lock todavía activo.
+  let refreshPending = Promise.resolve();
+  const heartbeat = setInterval(() => {
+    refreshPending = refreshPending.then(() => refreshMetaFileLock(lock));
+  }, META_LOCK_STALE_MS / 3);
+  heartbeat.unref?.();
+  try { return await task(); } finally {
+    clearInterval(heartbeat);
+    await refreshPending;
+    await releaseMetaFileLock(lock);
+  }
+}
+
 async function serializeMetaMutation(key, ctx, task) {
   const queueKey = `${ctx?.workspace || 'console'}::${key}`;
   const previous = metaMutationQueues.get(queueKey) || Promise.resolve();
-  const current = previous.catch(() => {}).then(task);
+  const current = previous.catch(() => {}).then(() => withMetaFileLock(queueKey, task));
   metaMutationQueues.set(queueKey, current);
   try {
     return await current;
@@ -225,13 +315,16 @@ export async function appendHistorico(id, { sessionId, resumen, files }, ctx = n
 // último texto sustancial del asistente (el cierre suele resumir qué se hizo).
 // PURA respecto de meta-store/Pad; el claudeDir del dueño es parte de la firma.
 function transcriptPath(claudeDir, cwdAbs, sessionId) {
+  if (!/^[A-Za-z0-9_-]+$/.test(String(sessionId || ''))) return null;
   return path.join(claudeDir, 'projects', encodeCwd(cwdAbs), `${sessionId}.jsonl`);
 }
 
 export function extractSessionWork(claudeDir, cwdAbs, sessionId) {
   if (typeof claudeDir !== 'string' || !claudeDir.trim()) return null;
+  const file = transcriptPath(claudeDir, cwdAbs, sessionId);
+  if (!file) return null;
   let raw;
-  try { raw = fs.readFileSync(transcriptPath(claudeDir, cwdAbs, sessionId), 'utf8'); } catch { return null; }
+  try { raw = fs.readFileSync(file, 'utf8'); } catch { return null; }
   const files = new Set();
   let summary = '';
   let lastText = '';

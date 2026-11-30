@@ -52,6 +52,7 @@ export default {
     el.classList.add('gauges-row');
     const ic = ctx?.icon || (() => '');
     let built = false;
+    let inFlight = false;
     // Parcheo in-place de UN gauge ya construido: solo toca relleno/%/anillo,
     // sin reconstruir el subtree (evita reparsear HTML + SVG cada 2,5s).
     function patchGauge(mini, label, pct) {
@@ -66,10 +67,11 @@ export default {
       mini.title = `${label} ${p}%`;
     }
     async function tick() {
-      if (document.hidden) return;
+      if (document.hidden || inFlight) return;
+      inFlight = true;
       try {
-        const res = await fetch('/api/stats');
-        if (!res.ok) return;
+        const res = await fetch('/api/stats', { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const s = await res.json();
         const minis = el.querySelectorAll('.gauge-mini');
         if (!built || minis.length !== 3) {
@@ -86,7 +88,11 @@ export default {
           patchGauge(minis[2], t('stats.gauge.disk', 'DSK'), s.disk.pct);
         }
         el.title = `${s.hostname} · RAM ${fmtBytes(s.mem.used)}/${fmtBytes(s.mem.total)} · ${t('stats.tooltip.load', 'carga')} ${s.load[0].toFixed(2)} · ${t('stats.tooltip.up', 'up')} ${fmtUptime(s.uptime)}`;
-      } catch { /* reintenta al próximo tick */ }
+      } catch (error) {
+        console.warn('[stats] no se pudieron actualizar las métricas:', error);
+      } finally {
+        inFlight = false;
+      }
     }
     tick();
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });

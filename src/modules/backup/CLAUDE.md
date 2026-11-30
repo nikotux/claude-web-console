@@ -62,8 +62,9 @@ untracked no-ignorado (un .env ignorado NI aparece), re-chequeo con
 isSecretPath() (403 si un secreto se coló) y
 selección humana explícita archivo por archivo. Las rutas que aceptan
 includeUntracked rechazan más de 200 elementos y /commit-message devuelve 409
-durante otra operación. Restore valida el tar.gz antes de extraer y el changelog
-se escribe atómicamente como best-effort. Cada push exitoso
+durante otra operación. Restore valida el tar.gz, crea un `pre-restore` del estado
+actual antes de extraer e informa qué secretos raíz reemplaza; el changelog se
+escribe atómicamente como best-effort. Cada push exitoso
 ADEMÁS: (1) agrega
 una entrada EN INGLÉS a la sección "## Changelog" de README.md
 (marcadores <!-- cwc:changelog:start/end -->, función

@@ -75,7 +75,8 @@ vencido con el refreshToken y persiste atómicamente el par rotado; el fallback
 rechaza, devuelve el marcador `unavailable` + la alternativa local `localUsage`
 descripta arriba; el token nunca viaja al cliente, caché
 120 s (subido de 60 s: el medidor OAuth tira 429 si se lo consulta
-seguido) y ?fresh=1 la saltea.
+seguido); `unavailable` se cachea solo 45 s en memoria y nunca se persiste.
+`?fresh=1` saltea ambos TTL.
 PERSISTENCIA + FALLBACK (2026-07-07, pedido del usuario: el dato
 venía SOLO de memoria y un 429/corte de red/reinicio lo perdía):
 cada respuesta BUENA se guarda en ~/.cwc-data/plan-limits.json
@@ -152,7 +153,9 @@ slice(0,10). buildSummary GANA (mismo loop): `daily` ({YYYY-MM-DD local:
 {opus:{tokens,cost}...}}, se snapshotea a ~/.cwc-data/usage-history.json
 vía history-store.js/mergeDaily — UPSERT monotónico por proyecto×modelo
 (máximo guardado/nuevo por métrica) + CONGELA los
-podados, throttle 5 min, atómica, retención 400 d + rollup mensual);
+podados, throttle 5 min sellado tras escritura exitosa, atómica, retención
+400 d + rollup mensual; lectura inválida aborta y el JSON corrupto se copia a
+`.corrupt-<ts>.bak` sin sobrescribir el histórico en esa corrida);
 `hourlyToday` (serie {keys,points,totals} de hoy por hora, gráfica Día);
 y `windows` {h5, d7, d7ByKey} = TOKEN-COUNTS de las ventanas de límite
 (Anthropic NO expone tokens por ventana, solo %: se calculan de NUESTROS
@@ -357,7 +360,8 @@ sobre encodeCwd) y del session_meta.cwd en Codex (parcial: si el rollout
 no lo graba, world=null → 'codex?'). Buffer rodante en memoria (400
 fragmentos, texto por-fragmento capado a 2000 chars — es muestreo para
 la lluvia, no volcado); `?since=<seq>` devuelve solo lo nuevo (multi-
-ventana safe, sin cursor por-cliente). 0 tokens, SOLO-LECTURA, efímero.
+ventana safe, sin cursor por-cliente); si `since` supera la secuencia actual,
+reinicia desde 0 y responde `reset:true`. 0 tokens, SOLO-LECTURA, efímero.
 Baseline igual que flow.js (primer poll vacío, la lluvia no vomita el
 histórico). El seed puntual de una sesión lee hasta 512 KB de cola del
 transcript y devuelve como máximo 40.000 caracteres, suficiente para llenar de

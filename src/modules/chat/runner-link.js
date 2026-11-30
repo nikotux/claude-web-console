@@ -45,6 +45,14 @@ function writeSpawnLock(id, pid) {
   catch { /* best-effort: un fallo de disco acá no debe tumbar el spawn */ }
 }
 
+function abandonSpawnLock(id) {
+  try {
+    const lock = JSON.parse(fs.readFileSync(spawnLockPath(id), 'utf8'));
+    if (lock?.pid !== 0) return;
+    fs.writeFileSync(spawnLockPath(id), JSON.stringify({ pid: 0, ts: 0, released: true }), { mode: 0o600 });
+  } catch { /* best-effort: no debe ocultar el error original */ }
+}
+
 // Liberación puntual del guard de arranque: cuando ya verificamos que el
 // socket murió, esa es la autoridad de "vivo"; el lock solo cubría
 // fork+exec+bind. Se vence ÚNICAMENTE el lock propio (match exacto por pid)
@@ -93,8 +101,10 @@ export function spawnRunner({ id, cwd, model, mode, resume, sessionId, selfHandl
     throw new Error('Ya se está lanzando (o ya corre) un runner para esta conversación.');
   }
   writeSpawnLock(id, 0); // placeholder inmediato; se pisa con el pid real abajo
-  const log = fs.openSync(logPath(id), 'a');
-  const args = [RUNNER, '--id', id, '--cwd', cwd, '--sock', sockPath(id), '--mode', mode || 'default'];
+  let log = null;
+  try {
+    log = fs.openSync(logPath(id), 'a');
+    const args = [RUNNER, '--id', id, '--cwd', cwd, '--sock', sockPath(id), '--mode', mode || 'default'];
   if (model) args.push('--model', model);
   // BUG-496: exactamente uno. --session-id CREA la sesión con nuestro UUID (chat
   // nuevo); --resume RETOMA una existente. Lo decide Chat._startEngine (transcript).
@@ -170,13 +180,25 @@ export function spawnRunner({ id, cwd, model, mode, resume, sessionId, selfHandl
   // aislamiento: HOME y CWC_DATA_DIR siguen siendo los del dueño.
   env.CWC_CONSOLE_ROOT = CONSOLE_ROOT;
   if (selfHandle) env.CWC_SELF_HANDLE = selfHandle;
-  const child = spawn(process.execPath, args, {
-    cwd, detached: true, stdio: ['ignore', log, log], env,
-  });
-  writeSpawnLock(id, child.pid);
-  child.unref();
-  fs.closeSync(log);
-  return child.pid;
+    const child = spawn(process.execPath, args, {
+      cwd, detached: true, stdio: ['ignore', log, log], env,
+    });
+    writeSpawnLock(id, child.pid);
+    child.on('error', (err) => {
+      console.error('[runner-link] spawn error', id, err?.message || err);
+      releaseSpawnLock(id, child.pid);
+    });
+    child.unref();
+    fs.closeSync(log);
+    log = null;
+    return child.pid;
+  } catch (err) {
+    if (log !== null) {
+      try { fs.closeSync(log); } catch { /* best-effort */ }
+    }
+    abandonSpawnLock(id);
+    throw err;
+  }
 }
 
 // Conexión viva a un runner. Callbacks que setea el dueño (Chat):

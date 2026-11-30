@@ -67,6 +67,12 @@ export function clearScanLock() { try { fss.unlinkSync(SCAN_LOCK_FILE); } catch 
 export function readScanLock() {
   try { return JSON.parse(fss.readFileSync(SCAN_LOCK_FILE, 'utf8')); } catch { return null; }
 }
+function clearOwnedScanLock(reservation, childPid = null) {
+  const lock = readScanLock();
+  const ownPlaceholder = reservation?.pid === 0 && lock?.pid === 0 && lock.ts === reservation.ts;
+  const ownChild = Number.isInteger(childPid) && lock?.pid === childPid;
+  if (ownPlaceholder || ownChild) clearScanLock();
+}
 export function isScanRunning() {
   try { const { ts } = JSON.parse(fss.readFileSync(SCAN_LOCK_FILE, 'utf8')); return Date.now() - ts < SCAN_LOCK_FRESH_MS; }
   catch { return false; }
@@ -78,13 +84,25 @@ export function isScanRunning() {
 export function spawnScanRunner(mode = 'incremental', requester) {
   const env = requesterSdkEnv(requester);
   fss.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const logFd = fss.openSync(SCAN_LOG, 'a');
-  const args = [SCAN_RUNNER];
-  if (mode === 'full') args.push('--full');
-  const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', logFd, logFd], env });
-  child.on('error', () => { try { clearScanLock(); } catch { /* noop */ } }); // spawn falló → liberar la reserva (patrón BUG-44)
-  child.unref();
-  fss.closeSync(logFd);
+  const reservation = readScanLock();
+  let logFd = null;
+  try {
+    logFd = fss.openSync(SCAN_LOG, 'a');
+    const args = [SCAN_RUNNER];
+    if (mode === 'full') args.push('--full');
+    const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', logFd, logFd], env });
+    child.on('error', (err) => {
+      console.error('[health-scan] no pude lanzar runner:', err?.message);
+      try { clearOwnedScanLock(reservation, child.pid); } catch { /* noop */ }
+    });
+    child.unref();
+    fss.closeSync(logFd);
+    logFd = null;
+  } catch (err) {
+    if (logFd != null) try { fss.closeSync(logFd); } catch { /* noop */ }
+    try { clearOwnedScanLock(reservation); } catch { /* noop */ }
+    throw err;
+  }
 }
 
 // ===== Cross-check con el backlog de Pad (0 tokens, best-effort) =====

@@ -18,6 +18,19 @@ import { launchResolveAll } from './health-resolve-all.js';
 
 const API = '/api/health';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function requestJson(url) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error(t('system.health.networkError', 'No se pudo contactar al servidor.'));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || t('system.health.requestError', 'La solicitud de Salud falló.'));
+  }
+  return data;
+}
 const fmtDate = (ms) => {
   const d = new Date(ms);
   return `${d.toLocaleDateString('es', { day: '2-digit', month: 'short' })} · ${d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
@@ -49,14 +62,24 @@ export function mountHealthPanel(el, ctx) {
   const refs = {};
   for (const r of el.querySelectorAll('[data-ref]')) refs[r.dataset.ref] = r;
   let alive = true;
-  const obs = new MutationObserver(() => { if (!el.isConnected) { alive = false; obs.disconnect(); } });
-  obs.observe(document.body, { childList: true, subtree: true });
+  let scanTimer = null;
+  const observedParent = el.parentNode;
+  const obs = new MutationObserver(() => {
+    if (!el.isConnected || (observedParent && el.parentNode !== observedParent)) {
+      alive = false;
+      clearTimeout(scanTimer);
+      obs.disconnect();
+    }
+  });
+  if (observedParent) obs.observe(observedParent, { childList: true });
+  else obs.observe(document.body, { childList: true, subtree: true });
 
   // ===== Chequeos rápidos =====
   async function loadChecks() {
     refs.reload.disabled = true;
     try {
-      const data = await (await fetch(`${API}/checks`)).json();
+      const data = await requestJson(`${API}/checks`);
+      if (!Array.isArray(data.checks)) throw new Error(t('system.health.invalidChecks', 'El servidor devolvió chequeos inválidos.'));
       if (!alive) return;
       refs.checks.innerHTML = data.checks.map((c) => `
         <div class="hp-row" title="${esc(c.id)}">
@@ -65,8 +88,8 @@ export function mountHealthPanel(el, ctx) {
           <span class="hp-detail">${esc(c.detail)}</span>
         </div>`).join('') + `
         <div class="hp-sum">${data.ok} ${t('system.health.okSuffix', 'ok')}${data.warn ? ` · ${data.warn} ${t('system.health.warningsSuffix', 'aviso(s)')}` : ''}${data.fail ? ` · ${data.fail} ${t('system.health.failuresSuffix', 'FALLA(s)')}` : ''}</div>`;
-    } catch {
-      if (alive) refs.checks.innerHTML = `<div class="hp-empty">${t('system.health.checksError', 'No se pudieron correr los chequeos.')}</div>`;
+    } catch (error) {
+      if (alive) refs.checks.innerHTML = `<div class="hp-empty">${esc(error?.message || t('system.health.checksError', 'No se pudieron correr los chequeos.'))}</div>`;
     } finally {
       refs.reload.disabled = false;
     }
@@ -105,7 +128,7 @@ export function mountHealthPanel(el, ctx) {
     refs.scan.innerHTML = parts.join('');
     refs.scan.querySelector('[data-ref="open"]')?.addEventListener('click', () => {
       openHealthScan(ctx, { isAdmin });
-      setTimeout(loadScan, 600);
+      scanTimer = setTimeout(loadScan, 600);
     });
     refs.scan.querySelector('[data-ref="resolveall"]')?.addEventListener('click', () => {
       launchResolveAll(ctx, { isAdmin });
@@ -114,12 +137,13 @@ export function mountHealthPanel(el, ctx) {
 
   async function loadScan() {
     try {
-      const d = await (await fetch(`${API}/scan-all`)).json();
+      const d = await requestJson(`${API}/scan-all`);
+      if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(t('system.health.invalidScan', 'El servidor devolvió un estado de escaneo inválido.'));
       if (!alive) return;
       renderScan(d);
-      if (d.running) setTimeout(loadScan, 5000); // mantener el resumen fresco mientras corre
-    } catch {
-      if (alive) refs.scan.innerHTML = `<p class="hp-empty">${t('system.health.scanReadError', 'No se pudo leer el estado del escaneo.')}</p>`;
+      if (d.running) scanTimer = setTimeout(loadScan, 5000); // mantener el resumen fresco mientras corre
+    } catch (error) {
+      if (alive) refs.scan.innerHTML = `<p class="hp-empty">${esc(error?.message || t('system.health.scanReadError', 'No se pudo leer el estado del escaneo.'))}</p>`;
     }
   }
 

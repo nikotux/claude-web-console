@@ -162,7 +162,8 @@ a propósito: el harness NO lo auto-carga, así que no pesa en cada sesión.
    revisión — edita el código de la consola sin supervisión. Es la única
    corrida que escribe código. Blindada por las DOS capas con `fixToolAllowed`
    (health/shared.js): allow Read/Grep/Glob/TodoWrite + Bash SOLO
-   si el comando matchea `node --check`/`node -c` (verificación de sintaxis);
+   si el comando matchea `node --check`/`node -c`; cada ruta no empieza con
+   `-`, termina en `.js`/`.mjs`/`.cjs` y resuelve dentro del root de la corrida;
    Edit/Write/MultiEdit/NotebookEdit solo pasan si `file_path`/`notebook_path`
    resuelve dentro del root de la corrida (ROOT en el runner suelto, worktree
    en el orquestador), usando `path.relative` + realpath del ancestro existente;

@@ -82,7 +82,8 @@ export default {
       try {
         res.json({ sessions: sessionManager.list(principalOf(req)) });
       } catch (e) {
-        res.status(500).json({ error: e.message });
+        console.error('[terminal] Error listando sesiones:', e);
+        res.status(500).json({ error: 'No se pudieron listar las sesiones.' });
       }
     });
 
@@ -95,7 +96,8 @@ export default {
         const st = stateForCwd(session.cwd);
         res.json({ model: st?.model || modelForCwd(session.cwd) });
       } catch (e) {
-        res.status(500).json({ error: e.message });
+        console.error('[terminal] Error consultando el modelo de la sesión:', e);
+        res.status(500).json({ error: 'No se pudo consultar el modelo de la sesión.' });
       }
     });
 
@@ -242,7 +244,8 @@ export default {
       try {
         res.json({ recents: listRecents(principalOf(req)) });
       } catch (e) {
-        res.status(500).json({ error: e.message });
+        console.error('[terminal] Error listando carpetas recientes:', e);
+        res.status(500).json({ error: 'No se pudieron listar las carpetas recientes.' });
       }
     });
 

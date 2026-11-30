@@ -47,15 +47,29 @@ export function emptyVerifyState() {
 }
 
 const memoByFile = new Map();
+const VERIFY_MEMO_TTL_MS = 10 * 60 * 1000;
+const MAX_VERIFY_MEMO_FILES = 100;
+
+function setVerifyMemo(file, value) {
+  if (!memoByFile.has(file) && memoByFile.size >= MAX_VERIFY_MEMO_FILES) {
+    memoByFile.delete(memoByFile.keys().next().value);
+  }
+  memoByFile.set(file, value);
+}
 
 export function readVerifyState(owner = null) {
   const file = verifyFileFor(owner);
   const memo = memoByFile.get(file);
   try {
     const stat = fss.statSync(file);
-    if (memo?.data && memo.mtimeMs === stat.mtimeMs && memo.size === stat.size) return memo.data;
+    if (
+      memo?.data
+      && Date.now() - memo.cachedAt < VERIFY_MEMO_TTL_MS
+      && memo.mtimeMs === stat.mtimeMs
+      && memo.size === stat.size
+    ) return memo.data;
     const data = JSON.parse(fss.readFileSync(file, 'utf8'));
-    memoByFile.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, data });
+    setVerifyMemo(file, { mtimeMs: stat.mtimeMs, size: stat.size, cachedAt: Date.now(), data });
     // SOLO LECTURA para consumidores: el objeto está compartido por el memo.
     return data;
   } catch {
@@ -98,18 +112,22 @@ export function isVerifyStale(state, owner = null) {
 export function spawnRetroVerifyRunner({ full = false, owner = null } = {}) {
   ensureDir(owner);
   const logFile = logFileFor(owner);
-  const logFd = fss.openSync(logFile, 'a');
-  const env = retroRunnerEnvFor(owner, { oauth: false });
-  const child = spawn(process.execPath, [RUNNER, ...(full ? ['--full'] : [])], {
-    detached: true, stdio: ['ignore', logFd, logFd], env,
-  });
-  writeVerifyLock({ pid: child.pid }, owner);
-  child.on('error', (err) => {
-    try { fss.appendFileSync(logFile, `[${new Date().toISOString()}] spawn FAIL: ${err?.message || err}\n`); } catch { /* noop */ }
-    try { clearVerifyLock(owner); } catch { /* noop */ }
-  });
-  child.unref();
-  fss.closeSync(logFd);
+  let logFd = null;
+  try {
+    logFd = fss.openSync(logFile, 'a');
+    const env = retroRunnerEnvFor(owner, { oauth: false });
+    const child = spawn(process.execPath, [RUNNER, ...(full ? ['--full'] : [])], {
+      detached: true, stdio: ['ignore', logFd, logFd], env,
+    });
+    writeVerifyLock({ pid: child.pid }, owner);
+    child.on('error', (err) => {
+      try { fss.appendFileSync(logFile, `[${new Date().toISOString()}] spawn FAIL: ${err?.message || err}\n`); } catch { /* noop */ }
+      try { clearVerifyLock(owner); } catch { /* noop */ }
+    });
+    child.unref();
+  } finally {
+    if (logFd !== null) { try { fss.closeSync(logFd); } catch { /* noop */ } }
+  }
 }
 
 // Resuelve los sourceRefs de una lección a números de PR.

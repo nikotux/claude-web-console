@@ -125,14 +125,20 @@ export function openDb() {
   if (database?.open) database.close();
 
   fs.mkdirSync(dataDir, { recursive: true });
-  database = new Database(nextDatabasePath, { timeout: 5_000 });
+  const nextDatabase = new Database(nextDatabasePath, { timeout: 5_000 });
+  try {
+    nextDatabase.pragma('journal_mode = WAL');
+    nextDatabase.pragma('synchronous = NORMAL');
+    nextDatabase.pragma('busy_timeout = 5000');
+    // SQLite desactiva el enforcement de claves foráneas por defecto en cada conexión.
+    nextDatabase.pragma('foreign_keys = ON');
+    migrate(nextDatabase);
+  } catch (error) {
+    if (nextDatabase.open) nextDatabase.close();
+    throw error;
+  }
+  database = nextDatabase;
   databasePath = nextDatabasePath;
-  database.pragma('journal_mode = WAL');
-  database.pragma('synchronous = NORMAL');
-  database.pragma('busy_timeout = 5000');
-  // SQLite desactiva el enforcement de claves foráneas por defecto en cada conexión.
-  database.pragma('foreign_keys = ON');
-  migrate(database);
   return database;
 }
 
@@ -263,6 +269,17 @@ export function recordGap(gap) {
   return Number(result.lastInsertRowid);
 }
 
+function normalizeDateBound(input, name) {
+  if (input === undefined || input === null) return null;
+  const date = new Date(input);
+  if (Number.isNaN(date.getTime())) {
+    const error = new TypeError(`${name} inválido`);
+    error.badRequest = true;
+    throw error;
+  }
+  return date.toISOString();
+}
+
 export function querySamples({ workerId, from, to } = {}) {
   const conditions = [];
   const params = {};
@@ -271,13 +288,15 @@ export function querySamples({ workerId, from, to } = {}) {
     conditions.push('worker_id = @workerId');
     params.workerId = workerId;
   }
-  if (from) {
+  const normalizedFrom = normalizeDateBound(from, 'from');
+  const normalizedTo = normalizeDateBound(to, 'to');
+  if (normalizedFrom !== null) {
     conditions.push('ts >= @from');
-    params.from = from;
+    params.from = normalizedFrom;
   }
-  if (to) {
+  if (normalizedTo !== null) {
     conditions.push('ts < @to');
-    params.to = to;
+    params.to = normalizedTo;
   }
 
   const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
@@ -375,6 +394,7 @@ function rollup(bucket, unit, table) {
       loss_avg = excluded.loss_avg,
       down_count = excluded.down_count,
       down_minutes = excluded.down_minutes
+    WHERE excluded.samples >= ${table}.samples
   `);
 
   return db.transaction(() => {

@@ -137,9 +137,7 @@ export default {
         const ownedHandles = privileged ? null : ownedHandlesFor(scope);
         const deliveries = privileged
           ? readDeliveries(limit)
-          : readDeliveries(1000)
-            .filter((delivery) => visibleToOwner(delivery, ownedHandles))
-            .slice(0, limit);
+          : readDeliveries(limit, (delivery) => visibleToOwner(delivery, ownedHandles));
         res.json({ deliveries, ts: Date.now() });
       } catch (e) {
         res.status(500).json({ error: 'No se pudo leer la bitácora.', detail: String(e?.message || e) });

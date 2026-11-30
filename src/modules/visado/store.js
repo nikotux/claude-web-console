@@ -37,6 +37,10 @@ export const TRANSICIONES = Object.freeze({
 });
 
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const RMW_LOCK_STALE_MS = 30 * 1000;
+const RMW_LOCK_WAIT_MS = 500;
+const RMW_LOCK_SLEEP_MS = 10;
+const RMW_LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
 
 export function visadosDir(dataDir) {
   return path.join(dataDir, 'visados');
@@ -46,9 +50,85 @@ function peticionFile(dataDir, id) {
   return path.join(visadosDir(dataDir), `${id}.json`);
 }
 
-// Canonicalización exacta del contrato v1: pares ordenados (no un objeto),
-// valores escalares únicamente y params ya validados contra el catálogo.
-export function computeFingerprint(opId, params) {
+function adquirirCandadoRmw(dataDir, id) {
+  if (typeof id !== 'string' || !ID_RE.test(id)) return null;
+  const file = `${peticionFile(dataDir, id)}.lock`;
+  const deadline = Date.now() + RMW_LOCK_WAIT_MS;
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+
+  while (Date.now() <= deadline) {
+    const token = `${process.pid}:${Date.now()}:${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(file, `${token}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return { file, token };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+
+    let stale = false;
+    try {
+      stale = Date.now() - fs.statSync(file).mtimeMs > RMW_LOCK_STALE_MS;
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      throw err;
+    }
+    if (stale) {
+      const robado = `${file}.stale-${process.pid}-${Date.now()}-${crypto.randomUUID()}`;
+      try {
+        // El rename es el robo atómico: solo un contendiente puede llevarse el
+        // lock vencido; unlink directo permitiría borrar uno recién renovado.
+        fs.renameSync(file, robado);
+        try { fs.unlinkSync(robado); } catch { /* residuo inocuo */ }
+        continue;
+      } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        throw err;
+      }
+    }
+
+    Atomics.wait(RMW_LOCK_SLEEP, 0, 0, RMW_LOCK_SLEEP_MS);
+  }
+  return null;
+}
+
+function liberarCandadoRmw(candado) {
+  if (!candado) return;
+  try {
+    if (fs.readFileSync(candado.file, 'utf8').trim() === candado.token) {
+      fs.unlinkSync(candado.file);
+    }
+  } catch { /* ausente o robado por stale */ }
+}
+
+// Canonicalización exacta del contrato v3: pares ordenados (no un objeto),
+// valores escalares y actores nominales, autenticados con el secreto del server.
+export function computeFingerprint(opId, params, {
+  salaId,
+  solicitante,
+  aprobador = null,
+} = {}, secret) {
+  if (typeof secret !== 'string' || !secret) {
+    throw new Error('visado: falta el secreto para calcular la huella');
+  }
+  if (typeof salaId !== 'string' || !salaId) {
+    throw new Error('visado: salaId inválido para la huella');
+  }
+  const actor = (label, value, { opcional = false } = {}) => {
+    if (opcional && value === null) return null;
+    if (
+      !value
+      || typeof value !== 'object'
+      || Array.isArray(value)
+      || typeof value.userId !== 'string'
+      || !value.userId
+      || typeof value.nombre !== 'string'
+      || !value.nombre
+      || (value.tipo !== 'user' && value.tipo !== 'token')
+    ) {
+      throw new Error(`visado: ${label} inválido para la huella`);
+    }
+    return [value.userId, value.nombre, value.tipo];
+  };
   const pares = Object.keys(params || {})
     .sort((a, b) => a.localeCompare(b, 'en'))
     .map((k) => {
@@ -59,7 +139,15 @@ export function computeFingerprint(opId, params) {
       }
       return [k, v];
     });
-  return crypto.createHash('sha256').update(JSON.stringify([opId, pares])).digest('hex');
+  const payload = JSON.stringify([
+    'cwc-visado-v3',
+    opId,
+    pares,
+    salaId,
+    actor('solicitante', solicitante),
+    actor('aprobador', aprobador, { opcional: true }),
+  ]);
+  return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 
 export function crearPeticion(dataDir, {
@@ -70,6 +158,7 @@ export function crearPeticion(dataDir, {
   solicitante,
   opcionesMostradas,
   v,
+  fingerprintSecret,
 }) {
   const id = crypto.randomUUID();
   const peticion = {
@@ -78,7 +167,12 @@ export function crearPeticion(dataDir, {
     salaId,
     opId,
     params,
-    fingerprint: computeFingerprint(opId, params),
+    fingerprint: computeFingerprint(
+      opId,
+      params,
+      { salaId, solicitante, aprobador: null },
+      fingerprintSecret,
+    ),
     motivo,
     solicitante,
     aprobador: null,
@@ -129,38 +223,44 @@ export function listarPeticiones(dataDir, { salaId, estado } = {}) {
 }
 
 export function transicionar(dataDir, id, desde, hacia, patch = {}) {
-  const peticion = leerPeticion(dataDir, id);
-  if (!peticion) return { ok: false, code: 'no_existe' };
+  const candado = adquirirCandadoRmw(dataDir, id);
+  if (!candado) return { ok: false, code: 'ocupado' };
+  try {
+    const peticion = leerPeticion(dataDir, id);
+    if (!peticion) return { ok: false, code: 'no_existe' };
 
-  const actual = peticion.estado;
-  // Los chequeos son deliberadamente redundantes: `desde` expresa lo que el
-  // call-site cree y TRANSICIONES lo que el modelo permite. Si divergen, gana
-  // siempre el más restrictivo y el código de error deja visible cuál falló.
-  if (!Array.isArray(desde) || !desde.includes(actual)) {
-    return { ok: false, code: 'estado_invalido', detail: actual };
-  }
-  if (!TRANSICIONES[actual]?.includes(hacia)) {
-    return { ok: false, code: 'transicion_invalida', detail: `${actual}→${hacia}` };
-  }
-
-  const siguiente = { ...peticion, ...patch, estado: hacia };
-  if (hacia === ESTADOS.APROBADA) {
-    const aprobador = siguiente.aprobador;
-    if (
-      !aprobador
-      || typeof aprobador !== 'object'
-      || Array.isArray(aprobador)
-      || typeof aprobador.userId !== 'string'
-      || !aprobador.userId
-      || typeof aprobador.nombre !== 'string'
-      || !aprobador.nombre
-    ) {
-      return { ok: false, code: 'aprobador_requerido' };
+    const actual = peticion.estado;
+    // Los chequeos son deliberadamente redundantes: `desde` expresa lo que el
+    // call-site cree y TRANSICIONES lo que el modelo permite. Si divergen, gana
+    // siempre el más restrictivo y el código de error deja visible cuál falló.
+    if (!Array.isArray(desde) || !desde.includes(actual)) {
+      return { ok: false, code: 'estado_invalido', detail: actual };
     }
-  }
+    if (!TRANSICIONES[actual]?.includes(hacia)) {
+      return { ok: false, code: 'transicion_invalida', detail: `${actual}→${hacia}` };
+    }
 
-  writeJsonAtomic(peticionFile(dataDir, id), siguiente, { mode: 0o600 });
-  return { ok: true, peticion: siguiente };
+    const siguiente = { ...peticion, ...patch, estado: hacia };
+    if (hacia === ESTADOS.APROBADA) {
+      const aprobador = siguiente.aprobador;
+      if (
+        !aprobador
+        || typeof aprobador !== 'object'
+        || Array.isArray(aprobador)
+        || typeof aprobador.userId !== 'string'
+        || !aprobador.userId
+        || typeof aprobador.nombre !== 'string'
+        || !aprobador.nombre
+      ) {
+        return { ok: false, code: 'aprobador_requerido' };
+      }
+    }
+
+    writeJsonAtomic(peticionFile(dataDir, id), siguiente, { mode: 0o600 });
+    return { ok: true, peticion: siguiente };
+  } finally {
+    liberarCandadoRmw(candado);
+  }
 }
 
 export function caducarVencidas(dataDir, {
@@ -189,36 +289,48 @@ export function marcarRelanzamiento(dataDir, id, {
   umbralMs = 2 * 60 * 1000,
   now = Date.now(),
 } = {}) {
-  const peticion = leerPeticion(dataDir, id);
-  if (!peticion) return { ok: false, code: 'no_existe' };
-  if (peticion.estado !== ESTADOS.APROBADA || peticion.iniciadoAt) {
-    return { ok: false, code: 'estado_invalido' };
-  }
+  const candado = adquirirCandadoRmw(dataDir, id);
+  if (!candado) return { ok: false, code: 'ocupado' };
+  try {
+    const peticion = leerPeticion(dataDir, id);
+    if (!peticion) return { ok: false, code: 'no_existe' };
+    if (peticion.estado !== ESTADOS.APROBADA || peticion.iniciadoAt) {
+      return { ok: false, code: 'estado_invalido' };
+    }
 
-  const referencias = [peticion.relanzadoAt, peticion.decididoAt, peticion.creadoAt]
-    .map(Number)
-    .filter((timestamp) => Number.isFinite(timestamp) && timestamp > 0);
-  const ultimoIntento = referencias.length ? Math.max(...referencias) : null;
-  if (ultimoIntento === null || ultimoIntento + umbralMs > now) {
-    return { ok: false, code: 'aun_no' };
-  }
+    const referencias = [peticion.relanzadoAt, peticion.decididoAt, peticion.creadoAt]
+      .map(Number)
+      .filter((timestamp) => Number.isFinite(timestamp) && timestamp > 0);
+    const ultimoIntento = referencias.length ? Math.max(...referencias) : null;
+    if (ultimoIntento === null || ultimoIntento + umbralMs > now) {
+      return { ok: false, code: 'aun_no' };
+    }
 
-  const siguiente = { ...peticion, relanzadoAt: now };
-  writeJsonAtomic(peticionFile(dataDir, id), siguiente, { mode: 0o600 });
-  return { ok: true, peticion: siguiente };
+    const siguiente = { ...peticion, relanzadoAt: now };
+    writeJsonAtomic(peticionFile(dataDir, id), siguiente, { mode: 0o600 });
+    return { ok: true, peticion: siguiente };
+  } finally {
+    liberarCandadoRmw(candado);
+  }
 }
 
 // Heartbeat durable del runner. Solo renueva expedientes que siguen en
 // ejecución; si un barrido ya los cerró, no los resucita.
 export function actualizarLatido(dataDir, id, now = Date.now()) {
-  const peticion = leerPeticion(dataDir, id);
-  if (!peticion || peticion.estado !== ESTADOS.EJECUTANDO) return false;
-  writeJsonAtomic(
-    peticionFile(dataDir, id),
-    { ...peticion, latidoAt: now },
-    { mode: 0o600 },
-  );
-  return true;
+  const candado = adquirirCandadoRmw(dataDir, id);
+  if (!candado) return false;
+  try {
+    const peticion = leerPeticion(dataDir, id);
+    if (!peticion || peticion.estado !== ESTADOS.EJECUTANDO) return false;
+    writeJsonAtomic(
+      peticionFile(dataDir, id),
+      { ...peticion, latidoAt: now },
+      { mode: 0o600 },
+    );
+    return true;
+  } finally {
+    liberarCandadoRmw(candado);
+  }
 }
 
 // Gemela de caducarVencidas para el OTRO lado del ciclo: una petición que entró

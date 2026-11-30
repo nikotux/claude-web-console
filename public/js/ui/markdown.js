@@ -21,6 +21,10 @@ const ALLOWED = new Set([
 function sanitize(node) {
   for (const child of [...node.childNodes]) {
     if (child.nodeType === Node.TEXT_NODE) continue;
+    if (child.nodeType === Node.COMMENT_NODE) {
+      child.remove();
+      continue;
+    }
     if (child.nodeType !== Node.ELEMENT_NODE || !ALLOWED.has(child.tagName)) {
       // Elemento no permitido: se reemplaza por su texto plano.
       child.replaceWith(document.createTextNode(child.textContent || ''));

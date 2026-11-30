@@ -159,11 +159,7 @@ function claudeLoginJobIsStale(job) {
 }
 function writeClaudeLoginJob(user, job) {
   ensureLoginJobsDir(CLAUDE_LOGIN_JOBS_DIR);
-  fs.writeFileSync(
-    claudeLoginJobPath(user),
-    JSON.stringify({ ...job, user, ts: Date.now() }),
-    { mode: 0o600 },
-  );
+  writeJsonAtomic(claudeLoginJobPath(user), { ...job, user, ts: Date.now() }, { mode: 0o600 });
 }
 function claudeLoginRunnerAlive(job) {
   const pid = Number(job?.pid);
@@ -250,6 +246,7 @@ function claudeCredentialSource(user) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const activePolls = new Set();
+const ZOHO_EXCHANGE_TTL_MS = 2 * 60 * 1000;
 const ZOHO_IDENTITY_HEAL_COOLDOWN_MS = 10 * 60 * 1000;
 const ZOHO_IDENTITY_HEAL_MAX_ENTRIES = 128;
 const zohoIdentityHeals = new Map();
@@ -374,6 +371,21 @@ function patchJob(username, jobId, fields) {
   }
 }
 
+function recoverInterruptedZohoExchange(username, jobId, job) {
+  if (
+    job?.provider !== 'zoho'
+    || job.status !== 'exchanging'
+    || Date.now() - (job.ts || job.createdAt || 0) <= ZOHO_EXCHANGE_TTL_MS
+  ) {
+    return job;
+  }
+
+  const error = 'El canje de Zoho fue interrumpido. Generá un grant code nuevo e intentá otra vez.';
+  const recovered = { ...job, status: 'error', error, ts: Date.now() };
+  writeJob(username, jobId, recovered);
+  return recovered;
+}
+
 async function pollMicrosoft(username, jobId, {
   clientId,
   tenantId,
@@ -448,9 +460,76 @@ function asyncHandler(fn) {
     try {
       await fn(req, res);
     } catch (e) {
-      res.status(e.statusCode || 500).json({ error: e.message });
+      const status = e?.statusCode || 500;
+      if (status >= 500) {
+        console.error('[connections] error interno:', e?.stack || e?.message || e);
+      }
+      if (!res.headersSent) {
+        res.status(status).json({
+          error: status >= 500 ? 'Error interno en Conexiones.' : e.message,
+        });
+      }
     }
   };
+}
+
+function resumePendingMicrosoftPolls() {
+  const users = new Set([hostUser(), ...listUsers().map((user) => user.username)]);
+  for (const username of users) {
+    let files;
+    try {
+      files = fs.readdirSync(path.join(userDataDir(username), 'connections', 'jobs'));
+    } catch (e) {
+      if (e?.code !== 'ENOENT') {
+        console.error(`[connections] no pude revisar jobs de Microsoft para ${username}:`, e?.message || e);
+      }
+      continue;
+    }
+
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const jobId = file.slice(0, -5);
+      if (!JOB_ID_RE.test(jobId)) continue;
+      const job = readJob(username, jobId);
+      if (
+        job?.provider !== 'microsoft'
+        || job.status !== 'pending'
+        || job.mode !== 'device'
+        || !job.deviceCode
+        || !job.expiresAt
+        || Date.now() >= job.expiresAt
+        || activePolls.has(pollKey(username, jobId))
+      ) {
+        continue;
+      }
+
+      try {
+        const effectiveCfg = effectiveAppConfig(username, 'microsoft');
+        const clientId = job.appClientId || effectiveCfg.clientId;
+        const tenantId = job.tenantId || effectiveCfg.tenantId;
+        const appSource = job.appSource || effectiveCfg.source;
+        if (!clientId) {
+          patchJob(username, jobId, {
+            status: 'error',
+            error: 'La app OAuth de Microsoft ya no está configurada. Volvé a iniciar la conexión.',
+          });
+          continue;
+        }
+        pollMicrosoft(username, jobId, {
+          clientId,
+          tenantId,
+          appSource,
+          deviceCode: job.deviceCode,
+          interval: Number(job.interval) || 5,
+          expiresIn: Math.max(1, Math.floor((job.expiresAt - Date.now()) / 1000)),
+        }).catch((e) => {
+          console.error(`[connections] falló la reanudación de Microsoft para ${username}:`, e?.message || e);
+        });
+      } catch (e) {
+        console.error(`[connections] no pude reanudar Microsoft para ${username}:`, e?.message || e);
+      }
+    }
+  }
 }
 
 function appConfigResponse() {
@@ -522,6 +601,14 @@ async function healZohoIdentity(username) {
 
 export default {
   name: 'connections',
+
+  init() {
+    try {
+      resumePendingMicrosoftPolls();
+    } catch (e) {
+      console.error('[connections] no pude reanudar polls de Microsoft:', e);
+    }
+  },
 
   registerHttp(router) {
     const r = express.Router();
@@ -664,11 +751,16 @@ export default {
     r.post('/codex/start', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readCodexLoginJob(user);
-      if (
-        job
-        && ['starting', 'awaiting-auth'].includes(job.status)
+      const reserved = job?.status === 'starting'
+        && !job.pid
+        && !!job.ts
+        && (Date.now() - job.ts) < 30_000;
+      const alive = codexLoginRunnerAlive(job);
+      if (reserved || (
+        ['starting', 'awaiting-auth'].includes(job?.status)
+        && alive
         && (Date.now() - (job.ts || 0)) < 15 * 60 * 1000
-      ) {
+      )) {
         return res.json({ ok: true, already: true });
       }
       // Cortar acá sólo si la credencial está VIVA. Antes se miraba únicamente
@@ -727,7 +819,7 @@ export default {
       });
     }));
 
-    r.post('/codex/cancel', (req, res) => {
+    r.post('/codex/cancel', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readCodexLoginJob(user);
       try {
@@ -739,7 +831,7 @@ export default {
         return res.status(500).json({ error: 'No pude cancelar el login de Codex: ' + e.message });
       }
       res.json({ ok: true });
-    });
+    }));
 
     r.post('/github/start', asyncHandler((req, res) => {
       const user = userOf(req);
@@ -786,7 +878,7 @@ export default {
       res.json({ ok: true, status: 'starting' });
     }));
 
-    r.get('/github/status', (req, res) => {
+    r.get('/github/status', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readGhJob(user) || { status: 'idle' };
       const stale = job.status === 'starting'
@@ -801,9 +893,9 @@ export default {
         stale: !!stale,
         connected: hasGithubAuth(user),
       });
-    });
+    }));
 
-    r.post('/github/cancel', (req, res) => {
+    r.post('/github/cancel', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readGhJob(user);
       try {
@@ -820,9 +912,9 @@ export default {
         return res.status(500).json({ error: 'No pude cancelar el login de GitHub: ' + e.message });
       }
       res.json({ ok: true });
-    });
+    }));
 
-    r.post('/pad/login/start', (req, res) => {
+    r.post('/pad/login/start', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readPadLoginJob(user);
       const reserved = job?.status === 'starting'
@@ -859,9 +951,9 @@ export default {
         return res.status(500).json({ error: 'No pude lanzar el login de Pad: ' + e.message });
       }
       res.json({ ok: true, status: 'starting' });
-    });
+    }));
 
-    r.get('/pad/login/status', (req, res) => {
+    r.get('/pad/login/status', asyncHandler((req, res) => {
       const job = readPadLoginJob(userOf(req)) || { status: 'idle' };
       res.json({
         status: job.status || 'error',
@@ -869,9 +961,9 @@ export default {
         error: job.error || null,
         done: !!job.done,
       });
-    });
+    }));
 
-    r.post('/pad/login/cancel', (req, res) => {
+    r.post('/pad/login/cancel', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readPadLoginJob(user);
       try {
@@ -889,12 +981,12 @@ export default {
         return res.status(500).json({ error: 'No pude cancelar el login de Pad: ' + e.message });
       }
       res.json({ ok: true });
-    });
+    }));
 
     // Tolkien también debe registrarse antes de '/:provider/...': si estas
     // rutas quedaran después, '/tolkien/status' matchearía '/:provider/status'
     // y respondería 400 porque Tolkien no forma parte del store OAuth.
-    r.post('/tolkien/login/start', (req, res) => {
+    r.post('/tolkien/login/start', asyncHandler((req, res) => {
       const user = userOf(req);
       const raw = req.body?.cookie;
       if (typeof raw !== 'string') {
@@ -922,7 +1014,13 @@ export default {
           stdio: ['pipe', 'ignore', 'ignore'],
         });
         child.stdin.on('error', () => {});
-        child.on('error', () => {});
+        child.on('error', runnerSpawnError('Tolkien', user, () => {
+          writeTolkienLoginJob(user, {
+            status: 'error',
+            error: 'No pude lanzar la verificación de la sesión de Tolkien.',
+            done: true,
+          });
+        }));
         // STDIN evita exponer la cookie en /proc/<pid>/cmdline (argv es visible
         // para cualquier proceso) y evita dejar el secreto en un archivo
         // intermedio en disco más tiempo del necesario.
@@ -940,9 +1038,9 @@ export default {
         return res.status(500).json({ error: 'No pude lanzar la verificación de la sesión de Tolkien.' });
       }
       res.json({ ok: true, status: 'starting' });
-    });
+    }));
 
-    r.get('/tolkien/login/status', (req, res) => {
+    r.get('/tolkien/login/status', asyncHandler((req, res) => {
       const job = readTolkienLoginJob(userOf(req)) || { status: 'idle' };
       res.json({
         status: job.status || 'error',
@@ -950,9 +1048,9 @@ export default {
         done: !!job.done,
         account: job.account || null,
       });
-    });
+    }));
 
-    r.post('/tolkien/login/cancel', (req, res) => {
+    r.post('/tolkien/login/cancel', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readTolkienLoginJob(user);
       try {
@@ -970,7 +1068,7 @@ export default {
         return res.status(500).json({ error: 'No pude cancelar la verificación de la sesión de Tolkien.' });
       }
       res.json({ ok: true });
-    });
+    }));
 
     r.get('/tolkien/status', asyncHandler((req, res) => {
       // El dato se resuelve por OPERACIÓN desde el principal de la request;
@@ -978,7 +1076,7 @@ export default {
       res.json(tolkienStatus(userDataDir(userOf(req))));
     }));
 
-    r.post('/tolkien/disconnect', (req, res) => {
+    r.post('/tolkien/disconnect', asyncHandler((req, res) => {
       // Borra la sesión local del usuario; no cierra su sesión remota en Tolkien.
       try {
         const removed = deleteTolkienConnection(userDataDir(userOf(req)));
@@ -986,10 +1084,10 @@ export default {
       } catch {
         res.status(500).json({ error: 'No pude borrar la sesión guardada de Tolkien.' });
       }
-    });
+    }));
 
     // Igual que Codex, estas rutas deben quedar antes de '/:provider/...'.
-    r.post('/claude/login/start', (req, res) => {
+    r.post('/claude/login/start', asyncHandler((req, res) => {
       const user = userOf(req);
       // console:PLAN-2446: el host puede usar el login guiado porque el runner
       // resguarda su credencial y la restaura si el flujo no termina bien.
@@ -1022,9 +1120,9 @@ export default {
         return res.status(500).json({ error: 'No pude lanzar el login de Claude: ' + e.message });
       }
       res.json({ status: 'starting' });
-    });
+    }));
 
-    r.get('/claude/login/status', (req, res) => {
+    r.get('/claude/login/status', asyncHandler((req, res) => {
       const job = readClaudeLoginJob(userOf(req));
       if (!job || claudeLoginJobIsStale(job)) return res.json({ status: 'idle' });
       res.json({
@@ -1032,9 +1130,9 @@ export default {
         ...(job.url ? { url: job.url } : {}),
         ...(job.error ? { error: job.error } : {}),
       });
-    });
+    }));
 
-    r.post('/claude/login/code', (req, res) => {
+    r.post('/claude/login/code', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readClaudeLoginJob(user);
       if (!job || job.status !== 'waiting-code' || !claudeLoginRunnerAlive(job)) {
@@ -1057,9 +1155,9 @@ export default {
         return res.status(500).json({ error: 'No pude enviar el código al login de Claude: ' + e.message });
       }
       res.json({ ok: true });
-    });
+    }));
 
-    r.post('/claude/login/cancel', (req, res) => {
+    r.post('/claude/login/cancel', asyncHandler((req, res) => {
       const user = userOf(req);
       const job = readClaudeLoginJob(user);
       try {
@@ -1071,12 +1169,12 @@ export default {
         return res.status(500).json({ error: 'No pude cancelar el login de Claude: ' + e.message });
       }
       res.json({ ok: true });
-    });
+    }));
 
-    r.get('/claude/status', (req, res) => {
+    r.get('/claude/status', asyncHandler((req, res) => {
       const source = claudeCredentialSource(userOf(req));
       res.json({ connected: source !== null, source });
-    });
+    }));
 
     // Freshservice usa una credencial estática por agente, no OAuth. Estas
     // rutas específicas deben quedar antes de '/:provider/...'.
@@ -1212,10 +1310,11 @@ export default {
       const jobId = req.body?.jobId;
       if (!JOB_ID_RE.test(jobId || '')) return res.status(400).json({ error: 'jobId inválido.' });
 
-      const job = readJob(username, jobId);
+      let job = readJob(username, jobId);
       if (!job || job.provider !== provider) return res.status(404).json({ error: 'Job inexistente.' });
+      job = recoverInterruptedZohoExchange(username, jobId, job);
       if (job.status !== 'pending') {
-        return res.status(409).json({ error: 'Este intento de autorización ya fue procesado.' });
+        return res.status(409).json({ error: job.error || 'Este intento de autorización ya fue procesado.' });
       }
       if (provider === 'microsoft') {
         return res.status(400).json({ error: 'Microsoft se conecta con el código del dispositivo, no hace falta pegar nada.' });
@@ -1232,54 +1331,65 @@ export default {
       } = effectiveAppConfig(username, 'zoho');
       // Reserva síncrona antes del await: un segundo POST ve `exchanging` y no
       // puede consumir el mismo grant code en paralelo.
-      writeJob(username, jobId, { ...job, status: 'exchanging', error: null });
+      writeJob(username, jobId, {
+        ...job,
+        status: 'exchanging',
+        error: null,
+        ts: Date.now(),
+      });
       let tokens;
       try {
         tokens = await exchangeCode({ clientId, clientSecret, code: value, dc });
+        // getOrg/getZohoMe pueden fallar (timeout, rate limit) DESPUÉS de consumir
+        // el grant code (un solo uso): NO perder los tokens ya obtenidos. La
+        // identidad se completa luego con healZohoIdentity. Simétrico con el flujo
+        // de Microsoft (pollMicrosoft), que persiste aunque getMicrosoftMe falle.
+        let org = null;
+        let me = null;
+        try {
+          org = await getOrg(tokens.access_token, dc);
+          me = await getZohoMe(tokens.access_token, dc, org?.id, config.instance?.identity?.email);
+        } catch (e) {
+          console.error('[connections] identidad Zoho falló tras el exchange; se persiste sin nombre:', e?.message);
+        }
+        const account = me?.email || null;
+        writeConnection(username, 'zoho', {
+          provider: 'zoho',
+          appClientId: clientId,
+          appSource,
+          account,
+          orgId: org?.id || null,
+          orgName: org?.name || null,
+          agentId: me?.id || null,
+          agentName: me?.name || null,
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token || null,
+          expiresAt: Date.now() + (Number(tokens.expires_in) || 3600) * 1000,
+          scopes: ZOHO_SCOPES,
+          connectedAt: new Date().toISOString(),
+          error: null,
+        });
       } catch (e) {
         const rawError = e?.message || String(e);
-        const error = explainZohoError(rawError);
+        const error = tokens
+          ? 'Zoho autorizó el canje, pero no pude guardar la conexión. Generá un grant code nuevo e intentá otra vez.'
+          : explainZohoError(rawError);
         try {
           const current = readJob(username, jobId);
           if (current && current.status !== 'connected') {
-            writeJob(username, jobId, { ...current, status: 'error', error });
+            writeJob(username, jobId, { ...current, status: 'error', error, ts: Date.now() });
           }
-        } catch { /* el error HTTP sigue siendo la respuesta principal */ }
+        } catch (writeError) {
+          console.error('[connections] no pude guardar el error del canje de Zoho:', writeError?.message || writeError);
+        }
+        if (tokens) throw e;
         return res.status(502).json({
           error,
           ...(rawError.includes('invalid_code') ? { code: 'invalid_code' } : {}),
         });
       }
 
-      // getOrg/getZohoMe pueden fallar (timeout, rate limit) DESPUÉS de consumir
-      // el grant code (un solo uso): NO perder los tokens ya obtenidos. La
-      // identidad se completa luego con healZohoIdentity. Simétrico con el flujo
-      // de Microsoft (pollMicrosoft), que persiste aunque getMicrosoftMe falle.
-      let org = null;
-      let me = null;
-      try {
-        org = await getOrg(tokens.access_token, dc);
-        me = await getZohoMe(tokens.access_token, dc, org?.id, config.instance?.identity?.email);
-      } catch (e) {
-        console.error('[connections] identidad Zoho falló tras el exchange; se persiste sin nombre:', e?.message);
-      }
-      const account = me?.email || null;
-      writeConnection(username, 'zoho', {
-        provider: 'zoho',
-        appClientId: clientId,
-        appSource,
-        account,
-        orgId: org?.id || null,
-        orgName: org?.name || null,
-        agentId: me?.id || null,
-        agentName: me?.name || null,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token || null,
-        expiresAt: Date.now() + (Number(tokens.expires_in) || 3600) * 1000,
-        scopes: ZOHO_SCOPES,
-        connectedAt: new Date().toISOString(),
-        error: null,
-      });
+      const account = readConnection(username, 'zoho')?.account || null;
       patchJob(username, jobId, { status: 'connected', account, error: null });
       res.json({ ok: true });
     }));
@@ -1294,12 +1404,13 @@ export default {
       if (typeof jobId !== 'string' || !JOB_ID_RE.test(jobId)) {
         return res.status(400).json({ error: 'jobId inválido.' });
       }
-      const job = readJob(username, jobId);
+      let job = readJob(username, jobId);
       if (!job) {
         return res.status(404).json({
           error: 'La autorización ya no está disponible (puede haber expirado o haberse limpiado). Volvé a tocar Renovar permisos.',
         });
       }
+      job = recoverInterruptedZohoExchange(username, jobId, job);
       // Auto-sanado tras reinicio: pollMicrosoft vive en memoria del proceso; si
       // el server se reinició mientras el usuario esperaba la aprobación del
       // device code, el loop murió y el job quedaría 'pending' para siempre. Si

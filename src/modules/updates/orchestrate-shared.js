@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { config } from '../../core/config.js';
+import { resolveDataDir } from '../../core/data-dir.js';
 import { findZeroTierIp } from '../../core/zerotier.js';
 import { writeJsonAtomic } from '../../core/atomic-write.js';
 import { requesterSdkEnv } from '../../core/user-space.js';
@@ -31,7 +32,7 @@ import { sendMessage } from '../../core/bus.js';
 import { buildUpdatesCensus, installedVersion, run, ROOT } from './shared.js';
 import { isPrerelease, riskKey } from './analyze-shared.js';
 
-const DATA_DIR = path.join(config.home, '.cwc-data');
+const DATA_DIR = resolveDataDir();
 const JOB_FILE = path.join(DATA_DIR, 'updates-job.json');
 const JOB_DATA_DIR = path.join(DATA_DIR, 'updates-jobs');
 const LOG_FILE = path.join(DATA_DIR, 'updates-orchestrate.log');
@@ -344,13 +345,15 @@ export async function revertNpmChanges() {
 // arrastraba el update bueno del Agent SDK junto con el major que rompía, y
 // Niko quedaba en un bucle donde actualizar nunca "pegaba".
 export async function revertPackages(pkgs = []) {
-  const results = [];
-  for (const p of pkgs) {
-    const r = await run('npm', ['install', `${p.name}@${p.from}`], { timeout: 600_000 });
-    results.push({ name: p.name, to: p.from, ok: !!r.ok && !r.failed });
-  }
-  const ok = results.length > 0 && results.every((r) => r.ok);
-  return { ok, results, detail: results.map((r) => `${r.name}@${r.to}${r.ok ? '' : ' (falló)'}`).join(', ') };
+  return withJobHeartbeat(async () => {
+    const results = [];
+    for (const p of pkgs) {
+      const r = await run('npm', ['install', `${p.name}@${p.from}`], { timeout: 600_000 });
+      results.push({ name: p.name, to: p.from, ok: !!r.ok && !r.failed });
+    }
+    const ok = results.length > 0 && results.every((r) => r.ok);
+    return { ok, results, detail: results.map((r) => `${r.name}@${r.to}${r.ok ? '' : ' (falló)'}`).join(', ') };
+  });
 }
 
 export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }

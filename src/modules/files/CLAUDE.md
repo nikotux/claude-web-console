@@ -27,11 +27,11 @@ su `.cwc-data`. La papelera está deshabilitada dentro de esta raíz virtual.
 |---|---|---|
 | GET | `/api/files/list` | Lista una carpeta; `hidden=1` incluye dotfiles, salvo `node_modules`, `.git`, `dist` y `.cwc-trash`, que siempre se ocultan. Cada directorio real suma `childCount` (0..200) y `childCountCapped` (`true` si hay más de 200); en symlinks o si no se pudo contar, ambos son `null`. Los conteos usan I/O async con concurrencia máxima de 16. |
 | GET | `/api/files/read` | Lee texto hasta 2 MiB; para archivos mayores o detectados como binarios devuelve metadatos sin contenido. |
-| GET | `/api/files/raw` | Previsualiza imágenes/PDF de una allowlist y texto; contenido activo o binario se fuerza como attachment. |
+| GET | `/api/files/raw` | Previsualiza imágenes/PDF de una allowlist y texto con `nosniff`; contenido activo o binario se fuerza como attachment. |
 | GET | `/api/files/download` | Descarga forzada de un archivo. |
 | GET | `/api/files/download-zip` | Genera en streaming el zip de una carpeta, sin seguir symlinks y omitiendo `.git`, `node_modules`, `dist` y la papelera; aborta si el cliente corta o si supera 20.000 entradas. |
-| POST | `/api/files/zip` | Genera el zip de una selección de hasta 1000 rutas, deduplicando nombres en el archivo final. |
-| POST | `/api/files/upload` | Sube hasta 100 archivos multipart bajo el campo `files`, con máximo de 5 GiB por archivo y nombre único en destino. |
+| POST | `/api/files/zip` | Genera el zip de una selección de hasta 1000 rutas, deduplicando nombres y abortando si supera 20.000 entradas. |
+| POST | `/api/files/upload` | Sube hasta 100 archivos multipart bajo el campo `files`, con máximo de 5 GiB por archivo y reserva atómica de nombre único en destino. |
 | POST | `/api/files/mkdir` | Crea `{ path, name }`; valida nombre simple y responde `409` si ya existe. |
 | POST | `/api/files/rename` | Renombra `{ path, newName }` sin permitir el root ni pisar deliberadamente un destino existente. |
 | POST | `/api/files/trash` | Mueve `{ path }` a la papelera; nunca admite el root. |

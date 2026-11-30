@@ -35,6 +35,7 @@ export const RETRO_DEDUP_LIMIT = 120;
 export const RETRO_DEDUP_LIMIT_OWN = 90;
 export const RETRO_DEDUP_LIMIT_POOL = 30;
 const MAX_CONTEXT = 60 * 1000;   // tope del texto condensado que viaja al modelo
+const MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 const MAX_TRANSCRIPT_FILES = 40;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MIN_USER_TURNS = 3;        // filtro híbrido: menos que esto y sin código tocado ⇒ trivial, no se destila
@@ -137,7 +138,25 @@ export function readTranscript(cwd, sessionId, claudeDir = null, owner = null) {
   const base = claudeDir || retroClaudeDirFor(owner);
   const file = path.join(base, 'projects', encodeCwd(cwd), `${sessionId}.jsonl`);
   let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size <= MAX_TRANSCRIPT_BYTES) {
+      raw = fs.readFileSync(file, 'utf8');
+    } else {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const buffer = Buffer.allocUnsafe(MAX_TRANSCRIPT_BYTES);
+        const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, stat.size - buffer.length);
+        raw = buffer.toString('utf8', 0, bytesRead);
+      } finally {
+        fs.closeSync(fd);
+      }
+      // El primer registro puede haber empezado antes de la ventana leída.
+      const firstLineEnd = raw.indexOf('\n');
+      if (firstLineEnd < 0) return null;
+      raw = raw.slice(firstLineEnd + 1);
+    }
+  } catch { return null; }
   const lines = raw.split('\n').filter(Boolean);
   let userTurns = 0;
   const files = new Set();
