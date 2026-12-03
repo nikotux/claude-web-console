@@ -46,6 +46,9 @@ import {
   listCodexJobs,
   readCodexJob,
 } from '../src/modules/chat/codex-shared.js';
+import {
+  isTolkienPrCommand, prLinkFromClaudeTool,
+} from '../src/modules/chat/pr-milestones.js';
 import { createUnifiToolServer } from '../src/modules/unifi/unifi-tool.js';
 import { encodeCwd, resolveModelArg } from '../src/core/claude-model.js';
 import { connectionStatus } from '../src/core/connections-store.js';
@@ -201,6 +204,7 @@ let otroSince = 0;
 const bgWork = new Map(); // taskId -> { id, kind, label, startedAt }
 const pendingWake = new Map(); // id -> { kind, label, outcome }
 const recentToolUse = new Map(); // toolUseId -> { name, summary, desc }
+const pendingPrTools = new Map(); // toolUseId -> { name, input } de un Bash gh pr create/edit
 let lastBgLaunch = 0;
 let lastBgHoldLog = 0;
 let closedByUser = false;
@@ -667,6 +671,10 @@ function onMessage(m) {
             || null,
         });
         if (recentToolUse.size > 50) recentToolUse.delete(recentToolUse.keys().next().value);
+        if (isTolkienPrCommand(b.name, b.input)) {
+          pendingPrTools.set(b.id, { name: b.name, input: b.input });
+          if (pendingPrTools.size > 20) pendingPrTools.delete(pendingPrTools.keys().next().value);
+        }
         emit({
           type: 'tool_use', id: b.id, name: b.name,
           summary,
@@ -681,8 +689,23 @@ function onMessage(m) {
     if (Array.isArray(blocks)) {
       for (const b of blocks) {
         if (b.type === 'tool_result') {
+          const fullOutput = resultText(b.content);
+          // Se detecta acá porque el server solo recibe el comando recortado a
+          // 1000 caracteres y la salida recortada a 2000.
+          if (pendingPrTools.has(b.tool_use_id)) {
+            const entry = pendingPrTools.get(b.tool_use_id);
+            pendingPrTools.delete(b.tool_use_id);
+            const link = prLinkFromClaudeTool({
+              name: entry.name,
+              input: entry.input,
+              output: fullOutput,
+            });
+            if (link) {
+              emit({ type: 'pr-link', number: link.number, url: link.url, at: link.at }, { record: false });
+            }
+          }
           const images = saveToolImages(b.content, b.tool_use_id);
-          const out = trim(resultText(b.content), 2000);
+          const out = trim(fullOutput, 2000);
           emit({
             type: 'tool_result', id: b.tool_use_id, ok: !b.is_error,
             output: out,

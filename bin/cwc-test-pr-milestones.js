@@ -5,9 +5,10 @@ import {
   ciWakeOutcome,
   extractTolkienPrLink, isDeployedCompareStatus, isTolkienPrCommand,
   normalizeCodexPrLinks, normalizePrLinks, parseKamalProductionTitle,
-  prCiBadge, prLinkFromCodexEvent, prLinkFromCommand, sameCi, summarizePrCi,
+  prCiBadge, prLinkFromClaudeTool, prLinkFromCodexEvent, prLinkFromCommand, sameCi, summarizePrCi,
   validMilestoneKeys,
 } from '../src/modules/chat/pr-milestones.js';
+import { toolDetail } from '../src/modules/chat/shared.js';
 import { milestoneGlyph } from '../public/js/ui/pr-milestone.js';
 
 let pass = 0;
@@ -479,6 +480,62 @@ test('glifos coinciden con el Ojo, el anillo con gema y la torre aprobados', () 
   assert.match(milestoneGlyph('merged'), /M4\.8 2\.25 6 1l1\.2 1\.25/);
   assert.doesNotMatch(milestoneGlyph('merged'), /M2\.8 8h10\.4/);
   assert.match(milestoneGlyph('deployed'), /M2\.2 10h7\.6/);
+});
+
+test('Claude enlaza un PR aunque gh pr create quede después del carácter 1000', () => {
+  const input = {
+    command: `cd /x && git push -u origin b 2>&1 | tail -2 && B='${'x'.repeat(2800)}'; gh pr create --repo Mordor-Staffing/tolkien --title "t" --body "$B"`,
+  };
+  const output = 'https://github.com/Mordor-Staffing/tolkien/pull/2382\n';
+  assert.deepEqual(
+    prLinkFromClaudeTool({ name: 'Bash', input, output }, '2026-12-03T13:10:09.897Z'),
+    {
+      number: 2382,
+      url: 'https://github.com/Mordor-Staffing/tolkien/pull/2382',
+      at: '2026-12-03T13:10:09.897Z',
+    },
+  );
+  assert.equal(isTolkienPrCommand('Bash', toolDetail('Bash', input)), false);
+});
+test('Claude enlaza un PR cuya URL aparece después del carácter 2000 de la salida', () => {
+  const output = `${'remote: '.repeat(400)}\nhttps://github.com/Mordor-Staffing/tolkien/pull/2390\n`;
+  assert.deepEqual(prLinkFromClaudeTool({
+    name: 'Bash',
+    input: { command: 'gh pr create --title t' },
+    output,
+  }, '2026-12-03T13:10:09.897Z'), {
+    number: 2390,
+    url: 'https://github.com/Mordor-Staffing/tolkien/pull/2390',
+    at: '2026-12-03T13:10:09.897Z',
+  });
+});
+test('Claude mantiene el enlace de PR para un comando corto', () => {
+  assert.deepEqual(prLinkFromClaudeTool({
+    name: 'Bash',
+    input: { command: 'gh pr create --title t' },
+    output: 'https://github.com/Mordor-Staffing/tolkien/pull/2391\n',
+  }, '2026-12-03T13:10:09.897Z'), {
+    number: 2391,
+    url: 'https://github.com/Mordor-Staffing/tolkien/pull/2391',
+    at: '2026-12-03T13:10:09.897Z',
+  });
+});
+test('Claude ignora comandos, herramientas, repos y fechas no válidos', () => {
+  const output = 'https://github.com/Mordor-Staffing/tolkien/pull/2382\n';
+  assert.equal(prLinkFromClaudeTool({
+    name: 'Bash', input: { command: 'gh pr view 2382' }, output,
+  }), null);
+  assert.equal(prLinkFromClaudeTool({
+    name: 'Read', input: { command: 'gh pr create --title t' }, output,
+  }), null);
+  assert.equal(prLinkFromClaudeTool({
+    name: 'Bash',
+    input: { command: 'gh pr create --title t' },
+    output: 'https://github.com/Mordor-Staffing/otro/pull/2382\n',
+  }), null);
+  assert.equal(prLinkFromClaudeTool({
+    name: 'Bash', input: { command: 'gh pr create --title t' }, output,
+  }, 'nope'), null);
 });
 
 console.log(`${pass} pass / ${fail} fail`);

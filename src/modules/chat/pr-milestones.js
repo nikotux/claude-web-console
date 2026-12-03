@@ -41,6 +41,13 @@ export function prLinkFromCodexEvent(ev, now = new Date().toISOString()) {
   return link && at ? { ...link, at } : null;
 }
 
+export function prLinkFromClaudeTool({ name, input, output } = {}, now = new Date().toISOString()) {
+  if (!isTolkienPrCommand(name, input)) return null;
+  const link = extractTolkienPrLink(output);
+  const at = validDate(now);
+  return link && at ? { ...link, at } : null;
+}
+
 export function normalizeCodexPrLinks(value) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
