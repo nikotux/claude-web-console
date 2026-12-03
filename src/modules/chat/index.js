@@ -1617,14 +1617,20 @@ class Chat {
     };
   }
 
+  // Solo cuentan las tareas de fondo que todavía siguen corriendo.
+  _liveBgCount() {
+    return (this._bgTasks || []).filter((t) => !t?.ready).length;
+  }
+
   _onRunnerEvent(e) {
     this._touchEnv();
     this.lastActivity = Date.now();
     if (e.type === 'bg') {
-      const prevCount = this._bgTasks.length;
+      const prevLive = this._liveBgCount();
       this._bgTasks = Array.isArray(e.tasks) ? e.tasks : [];
-      if (this._bgTasks.length !== prevCount) {
-        this._broadcast({ type: 'bgtasks', count: this._bgTasks.length });
+      const liveBg = this._liveBgCount();
+      if (liveBg !== prevLive) {
+        this._broadcast({ type: 'bgtasks', count: liveBg });
       }
       return;
     }
@@ -1903,7 +1909,7 @@ class Chat {
     if (this._downAnnounced) return;
     this._downAnnounced = true;
     this.alive = false;
-    const hadBgTasks = this._bgTasks.length > 0;
+    const hadBgTasks = this._liveBgCount() > 0;
     this._bgTasks = [];
     if (hadBgTasks) this._broadcast({ type: 'bgtasks', count: 0 });
     // Permisos que quedaron abiertos: el runner ya los resolvió como deny al
@@ -3289,7 +3295,7 @@ class Chat {
       lastPelota: this.lastPelota || null,
       otroSince: this.otroSince || 0,
       pelotaNote: this.pelotaNote || null,
-      bgTasksCount: this._bgTasks.length,
+      bgTasksCount: this._liveBgCount(),
       sessionId: this.sessionId,
       cwd: this.cwd, world: worldLabelFor(this.cwd), // insignia de MUNDO en el header (anti-confusión)
       participants: this.participants.map((p) => ({ user: p.user, role: p.role })),

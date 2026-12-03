@@ -968,6 +968,7 @@ export default {
     function chatDotInfo(c, tmuxByName) {
       const perms = (c.pendingPerms || []).length || c.pendingPermsCount || 0;
       const hasPendingPerms = Boolean(perms);
+      const liveBg = (Array.isArray(c.bgTasks) ? c.bgTasks : []).filter((t) => !t?.ready).length;
       const info = (() => {
         if (c.viewMode === 'tui' && c.terminalId) {
           const bare = tmuxByName.get(bareNameOf(c.terminalId));
@@ -984,7 +985,7 @@ export default {
           delegatingCount: n,
           alive: !!c.alive,
           permsCount: perms,
-          bgCount: Array.isArray(c.bgTasks) ? c.bgTasks.length : 0,
+          bgCount: liveBg,
           lastPelota: c.lastPelota,
           otroSince: c.otroSince,
           note: c.pelotaNote,
@@ -995,8 +996,7 @@ export default {
         if (pac.kind === 'working') return { state: pac.state, label: t('sessions.dot.workingShort', 'trabajando') };
         if (pac.kind === 'perms') return { state: pac.state, label: t('sessions.dot.waitingPerm', 'esperando tu permiso ({n})', { n: perms }) };
         if (pac.kind === 'bg') {
-          const count = Array.isArray(c.bgTasks) ? c.bgTasks.length : 0;
-          return { state: pac.state, label: t('sessions.dot.workingBg', 'trabajando en segundo plano ({n})', { n: count }) };
+          return { state: pac.state, label: t('sessions.dot.workingBg', 'trabajando en segundo plano ({n})', { n: liveBg }) };
         }
         if (pac.kind === 'otro') {
           const ago = fmtAgo(c.otroSince);
