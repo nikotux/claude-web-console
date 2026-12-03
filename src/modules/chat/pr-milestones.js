@@ -253,6 +253,10 @@ export function applyPrTransitions(current, observed, { now = new Date().toISOSt
 
   const approvedNow = observed.reviewDecision === 'APPROVED' && !link.approvedAt;
   const mergedNow = observed.state === 'MERGED' && !link.mergedAt;
+  if (observed.state === 'OPEN' && observed.reviewDecision !== 'APPROVED' && link.approvedAt) {
+    link.approvedAt = null;
+    link.pending = link.pending.filter((kind) => kind !== 'approved');
+  }
   if (approvedNow) link.approvedAt = now;
   if (mergedNow) {
     link.mergedAt = validDate(observed.mergedAt) || now;

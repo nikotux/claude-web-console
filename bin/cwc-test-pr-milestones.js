@@ -184,6 +184,47 @@ test('aprobado y mergeado juntos emiten solo mergeado', () => {
   assert.deepEqual(out.milestones, ['merged']);
   assert.ok(out.link.approvedAt);
 });
+test('una aprobación anulada puede volver a generar el hito', () => {
+  const now1 = '2026-10-30T11:00:00.000Z';
+  const now2 = '2026-10-30T12:00:00.000Z';
+  let out = applyPrTransitions(base(), { state: 'OPEN', reviewDecision: 'APPROVED' }, { now: now1 });
+  assert.deepEqual(out.milestones, ['approved']);
+  assert.equal(out.link.approvedAt, now1);
+
+  out = applyPrTransitions(out.link, { state: 'OPEN', reviewDecision: 'REVIEW_REQUIRED' });
+  assert.deepEqual(out.milestones, []);
+  assert.equal(out.link.approvedAt, null);
+
+  out = applyPrTransitions(out.link, { state: 'OPEN', reviewDecision: 'APPROVED' }, { now: now2 });
+  assert.deepEqual(out.milestones, ['approved']);
+  assert.equal(out.link.approvedAt, now2);
+});
+test('una aprobación pendiente anulada sale de pending', () => {
+  const approved = applyPrTransitions(base(), { state: 'OPEN', reviewDecision: 'APPROVED' });
+  assert.deepEqual(approved.link.pending, ['approved']);
+  const invalidated = applyPrTransitions(approved.link, { state: 'OPEN', reviewDecision: 'REVIEW_REQUIRED' });
+  assert.deepEqual(invalidated.link.pending, []);
+});
+test('PR distintos generan su propio hito de aprobación', () => {
+  const outputs = [1934, 1935, 1936].map((number) => applyPrObservation({
+    ...base(), number, url: `https://github.com/Mordor-Staffing/tolkien/pull/${number}`,
+  }, { state: 'OPEN', reviewDecision: 'APPROVED' }));
+  assert.deepEqual(outputs.map((out) => out.milestones), [['approved'], ['approved'], ['approved']]);
+});
+test('un PR mergeado conserva approvedAt aunque ya no figure aprobado', () => {
+  const approvedAt = '2026-10-30T10:30:00.000Z';
+  const out = applyPrTransitions({ ...base(), approvedAt }, {
+    state: 'MERGED', reviewDecision: 'REVIEW_REQUIRED', mergedAt: '2026-10-30T11:00:00.000Z', mergeCommit: { oid: sha },
+  });
+  assert.equal(out.link.approvedAt, approvedAt);
+});
+test('regresión: aprobado y mergeado en la misma observación deja solo merged', () => {
+  const out = applyPrTransitions(base(), {
+    state: 'MERGED', reviewDecision: 'APPROVED', mergedAt: '2026-10-30T11:00:00.000Z', mergeCommit: { oid: sha },
+  }, { now: '2026-10-30T11:00:00.000Z' });
+  assert.deepEqual(out.milestones, ['merged']);
+  assert.deepEqual(out.link.pending, ['merged']);
+});
 test('PR cerrada sin merge queda terminada sin hito', () => {
   const out = applyPrTransitions(base(), { state: 'CLOSED', reviewDecision: null, mergedAt: null, mergeCommit: null });
   assert.equal(out.link.closed, true);

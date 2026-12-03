@@ -3400,8 +3400,10 @@ export class ChatTab {
 
   _enqueuePrMilestones(items) {
     for (const milestone of Array.isArray(items) ? items : []) {
-      if (!milestone?.key || this._prKeys.has(milestone.key)) continue;
-      this._prKeys.add(milestone.key);
+      if (!milestone?.key) continue;
+      const seenKey = `${milestone.key}@${milestone.at || ''}`;
+      if (this._prKeys.has(seenKey)) continue;
+      this._prKeys.add(seenKey);
       this._prQueue.push(milestone);
     }
     this._drainPrMilestones();
