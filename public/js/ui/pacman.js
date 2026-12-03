@@ -19,6 +19,10 @@
 //                detrás de un lock o de otro paso, todavía no arrancó.
 //   - waiting    verde, parpadeo lento de boca sin bolitas: esperando que
 //                decidas/respondas vos (permiso pendiente, tu turno).
+//   - awaiting   cian, mordisco continuo sin desplazarse + reloj de arena:
+//                esperando algo externo (CI, deploy, review o background).
+//   - done       verde, boca cerrada con respiración leve + check dibujado:
+//                terminó y no queda nada pendiente.
 //   - stale      ámbar apagado, ESTÁTICO: señal perdida/vieja — no se sabe
 //                si sigue activo (incertidumbre, no confirmación de nada).
 //   - error      rojo, ESTÁTICO: paró por una falla; no hay proceso corriendo.
@@ -47,6 +51,8 @@ export const PAC_STATES = {
   delegating: 'pac-st-delegating',
   queued: 'pac-st-queued',
   waiting: 'pac-st-waiting',
+  awaiting: 'pac-st-awaiting',
+  done: 'pac-st-done',
   stale: 'pac-st-stale',
   error: 'pac-st-error',
   dormant: '',
@@ -82,6 +88,20 @@ export function pacman({ state, working = true, size = '', cls = '', title = '' 
   return `<span class="${escapeAttr(classes)}"${title ? ` title="${escapeAttr(title)}"` : ''}>` +
     '<span class="pac-man"></span>' +
     '<span class="pac-track"><i class="pac-dot"></i><i class="pac-dot"></i><i class="pac-dot"></i></span>' +
+    // El slot lateral también vive SIEMPRE en el markup: awaiting/done se
+    // alternan actualizando solo className, igual que el badge delegating.
+    '<span class="pac-side">' +
+      '<svg class="pac-ico pac-ico-sand" viewBox="0 0 24 24" aria-hidden="true">' +
+        '<path d="M5 3h14M5 21h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' +
+        '<path d="M6 5h12L13 11.1a1.4 1.4 0 0 0 0 1.8L18 19H6l5-6.1a1.4 1.4 0 0 0 0-1.8Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+        '<path class="pac-sand-top" d="M8 6.5h8L12 11Z" fill="currentColor"/>' +
+        '<path class="pac-sand-bottom" d="m12 13 4 4.5H8Z" fill="currentColor"/>' +
+      '</svg>' +
+      '<svg class="pac-ico pac-ico-check" viewBox="0 0 24 24" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2.2"/>' +
+        '<path class="pac-check-mark" pathLength="1" d="m7.5 12.2 3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>' +
+    '</span>' +
     // El badge SIEMPRE está en el markup (una actualización en lugar solo
     // cambia la clase del contenedor, nunca reinyecta HTML interno); su
     // visibilidad la decide el CSS según el estado (.pac-st-delegating .pac-badge).

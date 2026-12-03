@@ -9,6 +9,7 @@ import { renderMarkdown } from '../../ui/markdown.js';
 import { renderDiff } from '../../ui/diff.js';
 import { dismissablePopup } from '../../ui/popup.js';
 import { pacman, pacClass } from '../../ui/pacman.js';
+import { chatPacState } from '../../ui/pac-chat-state.js';
 import { openModal, confirmDialog, confirmSheet } from '../../ui/dialog.js';
 import { fillCode, langForPath } from '../../ui/code.js';
 import { modelColor, modelName, tierName, CHAT_MODEL_OPTIONS, ROUTER_MANAGED_MODELS, effortLabel } from '../../ui/models.js';
@@ -293,6 +294,11 @@ export class ChatTab {
     this._mentionSuppressed = null;
     this._working = false;        // motor Pac-Man del header (ver _renderPacState)
     this._delegatingCount = 0;    // subagentes Task/Agent pendientes del turno actual
+    this._pelota = null;
+    this._otroSince = 0;
+    this._pelotaNote = null;
+    this._bgCount = 0;
+    this._pendingPermIds = new Set();
     // Índice id-de-tool → { rec, group } para que _toolResult() encuentre su
     // registro SIN buscarlo en el DOM: desde el rediseño del panel lateral el
     // chip ya no existe como elemento, así que un querySelector devolvería
@@ -1313,6 +1319,7 @@ export class ChatTab {
         this._syncJumpBtn();
         // El índice apunta a grupos que acaban de desaparecer del DOM.
         this._toolIndex.clear();
+        this._pendingPermIds.clear();
         this._rawClose();
         this.streamEl = null;
         // BUG-498: una reconexión/history exitosa REVIVE el composer si un `closed`
@@ -1325,6 +1332,10 @@ export class ChatTab {
         if (m.packageRef) this._packageRef = m.packageRef; // F5: para excluirse del picker
         // Puede venir de la caché por cwd del server (init aún pendiente).
         if (Array.isArray(m.slashCommands) && m.slashCommands.length) this.slashCommands = m.slashCommands;
+        if (Object.hasOwn(m, 'lastPelota')) this._pelota = m.lastPelota || null;
+        if (Object.hasOwn(m, 'otroSince')) this._otroSince = Number(m.otroSince) || 0;
+        if (Object.hasOwn(m, 'pelotaNote')) this._pelotaNote = m.pelotaNote || null;
+        if (Object.hasOwn(m, 'bgTasksCount')) this._bgCount = Math.max(0, Number(m.bgTasksCount) || 0);
         this._historyRendering = this.isSala;
         this._historySayIndex = 0;
         this._historySayTotal = this.isSala ? m.events.filter((ev) => ev?.type === 'say').length : 0;
@@ -1419,12 +1430,16 @@ export class ChatTab {
       // history también pasa por acá y es correcto: un request aún pendiente
       // debe popupear, y su closed posterior (mismo replay) lo retira.
       case 'permission_request':
+        this._pendingPermIds.add(m.id);
         this._permCard(m);
         window.dispatchEvent(new CustomEvent('cwc:perm-request', { detail: { chatId: this.id, perm: m } }));
+        this._renderPacState();
         break;
       case 'permission_closed':
+        this._pendingPermIds.delete(m.id);
         this._permClose(m);
         window.dispatchEvent(new CustomEvent('cwc:perm-closed', { detail: { chatId: this.id, permId: m.id } }));
+        this._renderPacState();
         break;
       // Señal EN VIVO del interfono (Fase 3): el server la empuja SOLO a las
       // ventanas que tienen este chat abierto (c.clients). La re-emitimos
@@ -1438,6 +1453,16 @@ export class ChatTab {
         break;
       case 'result': this._result(m); break;
       case 'status': this._setWorking(m.state === 'working'); break;
+      case 'pelota':
+        this._pelota = m.pelota || null;
+        this._otroSince = Number(m.otroSince) || 0;
+        this._pelotaNote = m.note || null;
+        this._renderPacState();
+        break;
+      case 'bgtasks':
+        this._bgCount = Math.max(0, Number(m.count) || 0);
+        this._renderPacState();
+        break;
       case 'archived': this._setArchived(!!m.archived); break;
       case 'model': this._applyModel(m.model, { auto: !!m.auto }); break;
       case 'modelChoice': this._applyModelChoice(m.modelChoice); break;
@@ -3137,17 +3162,30 @@ export class ChatTab {
     this.docModeBtn?.setAttribute('aria-pressed', String(on));
   }
 
-  // Motor Pac-Man del header (ver ui/pacman.js): 'working' (dorado) mientras
-  // el turno corre, 'delegating' (violeta + badge del interfono) si hay un
-  // subagente Task/Agent corriendo dentro del turno, 'waiting' (verde,
-  // parpadeo) esperando tu mensaje. Ícono "vivo" (móvil): mismo lenguaje de
-  // color que sess-pac/rail-status.
+  // Motor Pac-Man del header: comparte prioridades con la tarjeta de Sesiones
+  // mediante chatPacState; acá solo traduce el `kind` a un title localizado.
   _renderPacState() {
-    const state = !this._working ? 'waiting' : (this._delegatingCount > 0 ? 'delegating' : 'working');
+    const { state, kind } = chatPacState({
+      working: this._working,
+      delegatingCount: this._delegatingCount,
+      alive: true,
+      permsCount: this._pendingPermIds.size,
+      bgCount: this._bgCount,
+      lastPelota: this._pelota,
+      otroSince: this._otroSince,
+      note: this._pelotaNote,
+    });
     this.container.querySelector('.chat-view').classList.toggle('working', this._working);
     this.aliveEl.className = pacClass(state, { cls: 'chat-alive' });
-    this.aliveEl.title = state === 'delegating' ? t('chat.pac.delegatingTitle', 'Delegando a un subagente…')
-      : state === 'working' ? t('chat.pac.workingTitle', 'Trabajando…') : t('chat.pac.waitingTitle', 'Esperando tu mensaje');
+    if (kind === 'delegating') this.aliveEl.title = t('chat.pac.delegatingTitle', 'Delegando a un subagente…');
+    else if (kind === 'working') this.aliveEl.title = t('chat.pac.workingTitle', 'Trabajando…');
+    else if (kind === 'perms') this.aliveEl.title = t('chat.pac.permsTitle', 'Esperando tu permiso');
+    else if (kind === 'bg') this.aliveEl.title = t('chat.pac.awaitingBgTitle', 'Esperando trabajo de fondo');
+    else if (kind === 'otro') this.aliveEl.title = this._pelotaNote
+      ? t('chat.pac.awaitingTitle', 'Esperando algo externo · {note}', { note: this._pelotaNote })
+      : t('chat.pac.awaitingNoNoteTitle', 'Esperando algo externo');
+    else if (kind === 'done') this.aliveEl.title = t('chat.pac.doneTitle', 'Terminado · nada pendiente');
+    else this.aliveEl.title = t('chat.pac.waitingTitle', 'Esperando tu mensaje');
   }
 
   _isNearMessagesBottom() {

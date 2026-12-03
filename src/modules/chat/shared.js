@@ -46,6 +46,26 @@ export function pelotaAction(text) {
   return '';
 }
 
+// Nota de la última pelota OTRO, sin adornos del protocolo. A diferencia de
+// pelotaAction, null distingue "no hay espera externa" de una acción vacía.
+export function pelotaNote(text) {
+  if (typeof text !== 'string') return null;
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const marker = lines[i].match(/(?:🎾\s*)?\*{0,2}\bPelota\*{0,2}\s*:\s*\*{0,2}\s*([A-Za-zÁÉÍÓÚáéíóú]+)(.*)$/i);
+    if (!marker) continue;
+    const pelota = marker[1].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (pelota !== 'otro') return null;
+    const note = marker[2]
+      .replace(/^[\s\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u200D*_:;·•—–\-#>`]+/u, '')
+      .replace(/\*/g, '')
+      .trim();
+    if (!note) return null;
+    return note.length > 120 ? `${note.slice(0, 119)}…` : note;
+  }
+  return null;
+}
+
 // Solo «nadie» acorta la espera; los demás casos conservan 45 min.
 // Los consumidores deben impedir el sueño mientras el motor esté working;
 // con OTRO, runner y server además retienen mediante holdsForOtro.

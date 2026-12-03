@@ -10,6 +10,7 @@
 import { modelColor, modelIcon, CHAT_MODEL_OPTIONS, TUI_MODEL_OPTIONS, EFFORT_OPTIONS, effortLabel, CODEX_MODEL_OPTIONS, codexEffortsFor, DEFAULT_CODEX_MODEL } from '../../ui/models.js';
 import { dismissablePopup } from '../../ui/popup.js';
 import { pacman, pacClass } from '../../ui/pacman.js';
+import { chatPacState } from '../../ui/pac-chat-state.js';
 import { placeFor, resolvePlace, PLACES, LIMBO_PLACE } from '../../ui/places.js';
 import { readCache, writeCache } from '../../ui/cache-store.js';
 import { t } from '../../ui/i18n.js';
@@ -965,7 +966,8 @@ export default {
     // por el observador. `tmuxByName` (armado en render/updateInPlace desde
     // el mismo fetch de /api/tmux/sessions) trae ese estado en vivo.
     function chatDotInfo(c, tmuxByName) {
-      let hasPendingPerms = false;
+      const perms = (c.pendingPerms || []).length || c.pendingPermsCount || 0;
+      const hasPendingPerms = Boolean(perms);
       const info = (() => {
         if (c.viewMode === 'tui' && c.terminalId) {
           const bare = tmuxByName.get(bareNameOf(c.terminalId));
@@ -976,25 +978,38 @@ export default {
           // (p. ej. al pasar a TUI); chequear solo bare hacía explotar chatCard y abortaba toda la lista.
           return { state: 'waiting', label: bare?.state ? t('sessions.dot.waitingTui', 'esperando input (TUI) · {ago}', { ago: fmtAgo(bare.state.ts) }) : t('sessions.dot.tuiMode', 'en modo TUI') };
         }
-        // Delegando a un subagente (Task tool): más específico que "trabajando"
-        // a secas, así que manda sobre c.status==='working' cuando aplica.
-        if (c.delegating) {
-          const n = c.delegatingCount || 0;
-          return { state: 'delegating', label: n > 1 ? t('sessions.dot.delegatingN', 'delegando a {n} subagentes…', { n }) : t('sessions.dot.delegating', 'delegando a un subagente…') };
+        const n = c.delegatingCount || 0;
+        const pac = chatPacState({
+          working: c.status === 'working',
+          delegatingCount: n,
+          alive: !!c.alive,
+          permsCount: perms,
+          bgCount: Array.isArray(c.bgTasks) ? c.bgTasks.length : 0,
+          lastPelota: c.lastPelota,
+          otroSince: c.otroSince,
+          note: c.pelotaNote,
+        });
+        if (pac.kind === 'delegating') {
+          return { state: pac.state, label: n > 1 ? t('sessions.dot.delegatingN', 'delegando a {n} subagentes…', { n }) : t('sessions.dot.delegating', 'delegando a un subagente…') };
         }
-        if (c.status === 'working') return { state: 'working', label: t('sessions.dot.workingShort', 'trabajando') };
-        // Distinguir VIVO-esperándote (motor corriendo, tu turno real → verde) de
-        // DORMIDO (motor apagado, no pasa nada → gris). Antes TODO lo no-working
-        // caía en verde "esperando input", así que 40+ chats dormidos mentían en
-        // verde y solo se veían 2 estados. `alive` viene de /api/chat/list.
-        if (c.alive) {
-          // El array viene VACÍO en chats ajenos (el server solo manda el conteo
-          // para no popupear permisos de otro usuario — ver ChatManager.list).
-          const perms = (c.pendingPerms || []).length || c.pendingPermsCount || 0;
-          hasPendingPerms = Boolean(perms);
-          return { state: 'waiting', label: perms ? t('sessions.dot.waitingPerm', 'esperando tu permiso ({n})', { n: perms }) : t('sessions.dot.waitingLive', 'esperando tu input') };
+        if (pac.kind === 'working') return { state: pac.state, label: t('sessions.dot.workingShort', 'trabajando') };
+        if (pac.kind === 'perms') return { state: pac.state, label: t('sessions.dot.waitingPerm', 'esperando tu permiso ({n})', { n: perms }) };
+        if (pac.kind === 'bg') {
+          const count = Array.isArray(c.bgTasks) ? c.bgTasks.length : 0;
+          return { state: pac.state, label: t('sessions.dot.awaitingBg', 'esperando trabajo de fondo ({n})', { n: count }) };
         }
-        return { state: 'dormant', label: t('sessions.dot.dormant', 'dormido · tocá para retomar') };
+        if (pac.kind === 'otro') {
+          const ago = fmtAgo(c.otroSince);
+          return { state: pac.state, label: c.pelotaNote
+            ? t('sessions.dot.awaitingNote', 'esperando: {note} · {ago}', { note: c.pelotaNote, ago })
+            : t('sessions.dot.awaitingOtro', 'esperando algo externo · {ago}', { ago }) };
+        }
+        if (pac.kind === 'done') return { state: pac.state, label: t('sessions.dot.done', 'terminado · nada pendiente') };
+        if (pac.kind === 'dormantAfterWait') {
+          return { state: pac.state, label: t('sessions.dot.dormantAfterWait', 'dormido · esperaba {what}', { what: c.pelotaNote || t('sessions.dot.external', 'algo externo') }) };
+        }
+        if (pac.kind === 'dormant') return { state: pac.state, label: t('sessions.dot.dormant', 'dormido · tocá para retomar') };
+        return { state: pac.state, label: t('sessions.dot.waitingLive', 'esperando tu input') };
       })();
 
       // Prioridad de avisos: permiso > mención > no leídos. El aviso de sala

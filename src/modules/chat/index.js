@@ -95,7 +95,7 @@ import { ENVS_DIR, envIdForChat, dbNameFor, allocatePort, atCap, saveEnv, patchE
 import { createWorktree, spawnEnvProvision, reattachEnvs, reapEnvs, reconcileEnvLiveness } from '../tolkien/env-shared.js';
 import {
   UUID_RE, PERMISSION_MODES, PERMISSION_TIMEOUT_MS, SLEEP_MS, BG_MAX_HOLD_MS, HISTORY_MAX, CHATS_DIR,
-  trim, toolSummary, toolDetail, resultText, parsePelota, pelotaAction, sleepThresholdMs, holdsForOtro,
+  trim, toolSummary, toolDetail, resultText, parsePelota, pelotaAction, pelotaNote, sleepThresholdMs, holdsForOtro,
 } from './shared.js';
 import { spawnRunner, connectRunner, tryConnectRunner, releaseSpawnLock } from './runner-link.js';
 import { nextPackageRef, upsertPackage, searchPackages, getPackage } from './packages.js';
@@ -1058,6 +1058,7 @@ class Chat {
     this.lastActivity = Date.now();
     this.lastPelota = null;
     this.otroSince = 0;
+    this.pelotaNote = null;
     this.history = [];       // eventos de UI para replay al re-adjuntar
     this.slashCommands = []; // comandos slash del init del SDK (depende del cwd)
     this.prLinks = [];       // hasta 10 PR de Tolkien enlazadas a esta conversación
@@ -1620,7 +1621,11 @@ class Chat {
     this._touchEnv();
     this.lastActivity = Date.now();
     if (e.type === 'bg') {
+      const prevCount = this._bgTasks.length;
       this._bgTasks = Array.isArray(e.tasks) ? e.tasks : [];
+      if (this._bgTasks.length !== prevCount) {
+        this._broadcast({ type: 'bgtasks', count: this._bgTasks.length });
+      }
       return;
     }
     switch (e.type) {
@@ -1676,19 +1681,25 @@ class Chat {
         return;
       }
       case 'result': {
-        this.lastPelota = e.pelota ?? parsePelota(this._turnPelotaText || this._turnAnswerText || '') ?? null;
+        const pelotaText = this._turnPelotaText || this._turnAnswerText || '';
+        this.lastPelota = e.pelota ?? parsePelota(pelotaText) ?? null;
+        this.pelotaNote = pelotaNote(pelotaText);
         // hello.events sólo reconstruye history: el replay no pasa por este case.
         try {
           if (this.lastPelota === 'tuya') {
-            const accion = pelotaAction(this._turnPelotaText || this._turnAnswerText || '') || 'te toca responder';
+            const accion = pelotaAction(pelotaText) || 'te toca responder';
             void sendPushToUser(this.owner || hostUser(), {
               type: 'pelota', chatId: this.id, title: '🎾 La pelota es tuya',
               body: `${this.title}: ${accion}`, url: `/?focus=${this.id}`, tag: `pelota-${this.id}`,
             });
           }
         } catch { console.warn('[chat] no se pudo enviar el aviso de pelota'); }
-        this._turnPelotaText = '';
         this.otroSince = e.otroSince ?? 0;
+        this._broadcast({
+          type: 'pelota', pelota: this.lastPelota,
+          otroSince: this.otroSince, note: this.pelotaNote,
+        });
+        this._turnPelotaText = '';
         const hadSession = !!this.sessionId;
         this.sessionId = e.sessionId || this.sessionId;
         if (!hadSession && this.sessionId) this.onUpdate?.();
@@ -1892,7 +1903,9 @@ class Chat {
     if (this._downAnnounced) return;
     this._downAnnounced = true;
     this.alive = false;
+    const hadBgTasks = this._bgTasks.length > 0;
     this._bgTasks = [];
+    if (hadBgTasks) this._broadcast({ type: 'bgtasks', count: 0 });
     // Permisos que quedaron abiertos: el runner ya los resolvió como deny al
     // salir, pero sin emitir permission_closed por cada uno. Cerrarlos acá
     // (sintético) para que el history quede apareado — sin esto, una vida
@@ -2486,6 +2499,8 @@ class Chat {
     this.lastActivity = Date.now();
     this.lastPelota = null; // El turno nuevo vuelve al umbral de 45 min (console:PLAN-3508).
     this.otroSince = 0;
+    this.pelotaNote = null;
+    this._broadcast({ type: 'pelota', pelota: null, otroSince: 0, note: null });
     // Juez post-turno AutoMix (PEND-391 #1 / D1): guardamos el pedido y
     // arrancamos en cero la acumulación de la respuesta del turno, para poder
     // evaluar al cerrar si el modelo se quedó corto (banner de consentimiento).
@@ -3271,6 +3286,10 @@ class Chat {
       // true = motor vivo en Tándem · false = motor VIVO que NO lo aplica (única alarma real)
       // null = sin motor vivo ⇒ no aplica, el próximo spawn ya arranca en Tándem.
       tandemActive: !this.link ? null : this._spawnedTandem === true,
+      lastPelota: this.lastPelota || null,
+      otroSince: this.otroSince || 0,
+      pelotaNote: this.pelotaNote || null,
+      bgTasksCount: this._bgTasks.length,
       sessionId: this.sessionId,
       cwd: this.cwd, world: worldLabelFor(this.cwd), // insignia de MUNDO en el header (anti-confusión)
       participants: this.participants.map((p) => ({ user: p.user, role: p.role })),
@@ -3343,6 +3362,7 @@ class Chat {
       lastActivity: this.lastActivity, // la lista de la Cabina ordena y fecha las salas con esto
       lastPelota: this.lastPelota || null,
       otroSince: this.otroSince || 0,
+      pelotaNote: this.pelotaNote || null,
       // Subagentes en vuelo CON nombre (radar de la tarjeta de Sesiones, PLAN-892).
       delegatingList: [...this._delegatingIds.entries()].map(([id, v]) => ({ id, label: v.label, since: v.since })),
       // Trabajo en SEGUNDO PLANO vivo (Workflow/Task en background) reportado por
@@ -4009,6 +4029,7 @@ class ChatManager {
         sessionId: c.sessionId, title: c.title, titleLocked: !!c.titleLocked, lastActivity: c.lastActivity,
         lastPelota: c.lastPelota || null,
         otroSince: c.otroSince || 0,
+        pelotaNote: c.pelotaNote || null,
         archived: !!c.archived, // F3: se rehidrata dormida y revivible
         packageRef: c.packageRef || null, // F2(b): ref estable del paquete-sesión
         salaPadRef: c.salaPadRef || null,
@@ -4082,6 +4103,7 @@ class ChatManager {
       chat.lastActivity = s.lastActivity || Date.now();
       chat.lastPelota = s.lastPelota || null;
       chat.otroSince = s.otroSince || 0;
+      chat.pelotaNote = s.pelotaNote || null;
       chat.archived = !!s.archived; // F3: vuelve dormida y revivible (no spawnea motor)
       if (s.packageRef) chat.packageRef = s.packageRef; // F2(b): ref estable del paquete
       if (s.salaPadRef) chat.salaPadRef = s.salaPadRef;
@@ -4138,6 +4160,8 @@ class ChatManager {
           }
           chat._bgTasks = Array.isArray(hello.bgTasks) ? hello.bgTasks : [];
           chat.otroSince = hello.otroSince || 0;
+          if (Object.hasOwn(hello, 'lastPelota')) chat.lastPelota = hello.lastPelota || null;
+          if (Object.hasOwn(hello, 'pelotaNote')) chat.pelotaNote = hello.pelotaNote || null;
           const base = loadTranscriptEvents(chat.cwd, chat.sessionId, hello.startedAt || null, chat.owner, chat.id);
           const events = [...base, ...(hello.events || [])];
           chat.history = (chat._salaLogSource() ? chat._rebuildSalaHistory(events) : events).slice(-HISTORY_MAX);

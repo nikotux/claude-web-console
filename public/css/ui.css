@@ -209,6 +209,9 @@
   padding: .8rem; color: var(--cwc-text-dim); font-size: var(--cwc-fs-sm);
 }
 
+:root { --cwc-await: #22d3ee; }
+[data-theme="light"] { --cwc-await: #0891b2; }
+
 /* ===== Pac-Man — MOTOR de estados (componente compartido, ui/pacman.js) =====
    Indicador de PROCESO LARGO corriendo (> ~5 s) o de estado en background:
    Pac-Man cuya boca y bolitas se mueven DISTINTO según el estado (catálogo
@@ -219,8 +222,8 @@
    borde parejo = un círculo hecho de BORDE; el ojo es ::before (el (0,0) de
    un pseudo absoluto en una caja 0×0 con borde cae en el CENTRO del círculo).
    Clases de estado (ver PAC_STATES en pacman.js): is-working / pac-st-
-   delegating / pac-st-queued / pac-st-waiting / pac-st-stale / pac-st-error;
-   sin ninguna = dormant. */
+   delegating / pac-st-queued / pac-st-waiting / pac-st-awaiting / pac-st-done /
+   pac-st-stale / pac-st-error; sin ninguna = dormant. */
 .cwc-pacman {
   display: inline-flex; align-items: center; position: relative; flex: none;
   width: 40px; height: 16px; vertical-align: middle;
@@ -241,6 +244,11 @@
   width: 3px; height: 3px; border-radius: 50%;
   background: var(--cwc-text-dimmer); opacity: 0;
 }
+.cwc-pacman .pac-side {
+  display: flex; align-items: center; justify-content: center;
+  position: absolute; left: 21px; top: 0; width: 14px; height: 16px;
+}
+.cwc-pacman .pac-ico { display: none; width: 14px; height: 14px; overflow: visible; }
 /* Badge diminuto (ícono del interfono) sobre el círculo: SOLO visible en
    'delegating'. Vive siempre en el markup (pacman.js) para que las
    actualizaciones en lugar (solo tocan className) puedan mostrarlo/ocultarlo
@@ -316,6 +324,66 @@
   40% { border-right-color: transparent; }              /* boca abierta */
 }
 
+/* ----- awaiting: come en el lugar + reloj de arena — espera externa ----- */
+.cwc-pacman.pac-st-awaiting .pac-man {
+  border-color: var(--cwc-await);
+  animation: pac-await-bite .5s steps(1, end) infinite;
+}
+.cwc-pacman.pac-st-awaiting .pac-track,
+.cwc-pacman.pac-st-awaiting .pac-dot { display: none; }
+.cwc-pacman.pac-st-awaiting .pac-side { color: var(--cwc-await); }
+.cwc-pacman.pac-st-awaiting .pac-ico-sand {
+  display: block;
+  animation: pac-sand-turn 2.8s ease-in-out infinite;
+}
+.cwc-pacman .pac-sand-top {
+  transform-box: fill-box; transform-origin: center bottom;
+  animation: pac-sand-empty 2.8s linear infinite;
+}
+.cwc-pacman .pac-sand-bottom {
+  transform-box: fill-box; transform-origin: center bottom;
+  animation: pac-sand-fill 2.8s linear infinite;
+}
+@keyframes pac-await-bite {
+  0%, 49.99% { border-right-color: transparent; }
+  50%, 100% { border-right-color: var(--cwc-await); }
+}
+@keyframes pac-sand-empty {
+  0% { transform: scaleY(1); }
+  85.714%, 100% { transform: scaleY(0); }
+}
+@keyframes pac-sand-fill {
+  0% { transform: scaleY(0); }
+  85.714%, 100% { transform: scaleY(1); }
+}
+@keyframes pac-sand-turn {
+  0%, 85.714% { transform: rotate(0deg); }
+  100% { transform: rotate(180deg); }
+}
+
+/* ----- done: boca cerrada + respiración leve + check dibujado ----- */
+.cwc-pacman.pac-st-done .pac-man {
+  border-color: var(--cwc-ok);
+  animation: pac-done-breathe 3s ease-in-out infinite;
+}
+.cwc-pacman.pac-st-done .pac-track,
+.cwc-pacman.pac-st-done .pac-dot { display: none; }
+.cwc-pacman.pac-st-done .pac-side { color: var(--cwc-ok); }
+.cwc-pacman.pac-st-done .pac-ico-check { display: block; }
+.cwc-pacman .pac-check-mark {
+  stroke-dasharray: 1; stroke-dashoffset: 1;
+  animation: pac-check-draw 3.5s ease-in-out infinite;
+}
+@keyframes pac-done-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+@keyframes pac-check-draw {
+  0% { stroke-dashoffset: 1; opacity: 1; }
+  14.286%, 85.714% { stroke-dashoffset: 0; opacity: 1; }
+  94.286%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
 /* ----- stale: señal perdida — ESTÁTICO a propósito (incertidumbre, no
    confirmación de actividad NI de reposo: no se sabe) ----- */
 .cwc-pacman.pac-st-stale .pac-man { border-color: var(--cwc-warn); opacity: .55; }
@@ -329,6 +397,8 @@
 .cwc-pacman.pac-sm .pac-man::before { width: 2.5px; height: 2.5px; top: -4px; left: -1px; }
 .cwc-pacman.pac-sm .pac-track { left: 12px; }
 .cwc-pacman.pac-sm .pac-badge { width: 7px; height: 7px; left: -1px; top: -5px; }
+.cwc-pacman.pac-sm .pac-side { left: 17px; width: 11px; height: 12px; }
+.cwc-pacman.pac-sm .pac-ico { width: 11px; height: 11px; }
 
 /* ===== Accesibilidad: sin animaciones si el sistema lo pide ===== */
 @media (prefers-reduced-motion: reduce) {
@@ -342,17 +412,36 @@
      "colgado" en teléfonos con "reducir movimiento" del sistema. Es chico
      (≤40px) y de movimiento suave; se re-habilita con mayor especificidad +
      !important sobre la regla global `*`, PARA TODOS los estados animados
-     (working/delegating/queued/waiting) — no solo el histórico working. */
+     (working/delegating/queued/waiting/awaiting/done) — no solo el histórico
+     working. */
   .cwc-pacman.is-working .pac-man,
   .cwc-pacman.pac-st-delegating .pac-man,
   .cwc-pacman.pac-st-queued .pac-man,
-  .cwc-pacman.pac-st-waiting .pac-man {
+  .cwc-pacman.pac-st-waiting .pac-man,
+  .cwc-pacman.pac-st-awaiting .pac-man,
+  .cwc-pacman.pac-st-done .pac-man {
     animation-duration: .35s !important;
     animation-iteration-count: infinite !important;
   }
   .cwc-pacman.is-working .pac-dot,
   .cwc-pacman.pac-st-delegating .pac-dot {
     animation-duration: .9s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .cwc-pacman.pac-st-awaiting .pac-man {
+    animation-duration: .5s !important;
+  }
+  .cwc-pacman.pac-st-done .pac-man {
+    animation-duration: 3s !important;
+  }
+  .cwc-pacman.pac-st-awaiting .pac-ico-sand,
+  .cwc-pacman .pac-sand-top,
+  .cwc-pacman .pac-sand-bottom {
+    animation-duration: 2.8s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .cwc-pacman .pac-check-mark {
+    animation-duration: 3.5s !important;
     animation-iteration-count: infinite !important;
   }
 }

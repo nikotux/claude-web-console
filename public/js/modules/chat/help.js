@@ -396,6 +396,8 @@ export default function chatHelp() {
               pacmanRow('working', t('chat.help.pacWorkingName', 'Trabajando'), t('chat.help.pacWorkingDesc', 'dorado, mordisco rápido: un turno corriendo ahora')),
               pacmanRow('delegating', t('chat.help.pacDelegatingName', 'Delegando'), t('chat.help.pacDelegatingDesc', 'violeta con el ícono del interfono: esperando que vuelva un subagente (Task) u otro proceso')),
               pacmanRow('waiting', t('chat.help.pacWaitingName', 'Tu turno'), t('chat.help.pacWaitingDesc', 'verde, parpadeo lento: esperando tu mensaje o tu decisión')),
+              pacmanRow('awaiting', t('chat.help.pacAwaitingName', 'Esperando afuera'), t('chat.help.pacAwaitingDesc', 'cian, come en el lugar con un reloj de arena — espera CI, deploy, review o Codex de fondo')),
+              pacmanRow('done', t('chat.help.pacDoneName', 'Listo'), t('chat.help.pacDoneDesc', 'verde con ✓ — no queda nada pendiente')),
               pacmanRow('error', t('chat.help.pacErrorName', 'Falló'), t('chat.help.pacErrorDesc', 'rojo y quieto: alguna herramienta del bloque falló')),
               pacmanRow('dormant', t('chat.help.pacDormantName', 'Terminado'), t('chat.help.pacDormantDesc', 'gris y quieto: todas las herramientas del bloque terminaron bien')),
             ].join(''),
