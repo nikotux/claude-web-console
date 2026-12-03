@@ -3180,7 +3180,7 @@ export class ChatTab {
     if (kind === 'delegating') this.aliveEl.title = t('chat.pac.delegatingTitle', 'Delegando a un subagente…');
     else if (kind === 'working') this.aliveEl.title = t('chat.pac.workingTitle', 'Trabajando…');
     else if (kind === 'perms') this.aliveEl.title = t('chat.pac.permsTitle', 'Esperando tu permiso');
-    else if (kind === 'bg') this.aliveEl.title = t('chat.pac.awaitingBgTitle', 'Esperando trabajo de fondo');
+    else if (kind === 'bg') this.aliveEl.title = t('chat.pac.workingBgTitle', 'Trabajando en segundo plano');
     else if (kind === 'otro') this.aliveEl.title = this._pelotaNote
       ? t('chat.pac.awaitingTitle', 'Esperando algo externo · {note}', { note: this._pelotaNote })
       : t('chat.pac.awaitingNoNoteTitle', 'Esperando algo externo');

@@ -1,5 +1,7 @@
 // Única fuente de verdad compartida entre la tarjeta de Sesiones y el header
 // del chat para traducir señales del motor al estado semántico del Pac-Man.
+// Trabajo de fondo propio = trabajando; awaiting = solo espera externa
+// (pelota OTRO sin nada propio corriendo).
 export function chatPacState({
   working = false,
   delegatingCount = 0,
@@ -18,7 +20,7 @@ export function chatPacState({
       : { state: 'dormant', kind: 'dormant' };
   }
   if (permsCount > 0) return { state: 'waiting', kind: 'perms' };
-  if (bgCount > 0) return { state: 'awaiting', kind: 'bg' };
+  if (bgCount > 0) return { state: 'working', kind: 'bg' };
   if (lastPelota === 'otro' && otroSince > 0 && now - otroSince < 4 * 60 * 60 * 1000) {
     return { state: 'awaiting', kind: 'otro' };
   }

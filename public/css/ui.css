@@ -324,7 +324,8 @@
   40% { border-right-color: transparent; }              /* boca abierta */
 }
 
-/* ----- awaiting: come en el lugar + reloj de arena — espera externa ----- */
+/* ----- awaiting: come en el lugar + reloj de arena — espera algo externo:
+   CI, deploy, review o un aviso ----- */
 .cwc-pacman.pac-st-awaiting .pac-man {
   border-color: var(--cwc-await);
   animation: pac-await-bite .5s steps(1, end) infinite;

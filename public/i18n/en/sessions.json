@@ -42,7 +42,7 @@
   "sessions.dot.dormant": "asleep · tap to resume",
   "sessions.dot.waitingLive": "waiting for your input",
   "sessions.dot.waitingPerm": "waiting for your permission ({n})",
-  "sessions.dot.awaitingBg": "waiting for background work ({n})",
+  "sessions.dot.workingBg": "working in the background ({n})",
   "sessions.dot.awaitingNote": "waiting: {note} · {ago}",
   "sessions.dot.awaitingOtro": "waiting for something external · {ago}",
   "sessions.dot.done": "finished · nothing pending",

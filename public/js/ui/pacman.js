@@ -20,7 +20,7 @@
 //   - waiting    verde, parpadeo lento de boca sin bolitas: esperando que
 //                decidas/respondas vos (permiso pendiente, tu turno).
 //   - awaiting   cian, mordisco continuo sin desplazarse + reloj de arena:
-//                esperando algo externo (CI, deploy, review o background).
+//                espera algo externo: CI, deploy, review o un aviso.
 //   - done       verde, boca cerrada con respiración leve + check dibujado:
 //                terminó y no queda nada pendiente.
 //   - stale      ámbar apagado, ESTÁTICO: señal perdida/vieja — no se sabe

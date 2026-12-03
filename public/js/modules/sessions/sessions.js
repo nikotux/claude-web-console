@@ -996,7 +996,7 @@ export default {
         if (pac.kind === 'perms') return { state: pac.state, label: t('sessions.dot.waitingPerm', 'esperando tu permiso ({n})', { n: perms }) };
         if (pac.kind === 'bg') {
           const count = Array.isArray(c.bgTasks) ? c.bgTasks.length : 0;
-          return { state: pac.state, label: t('sessions.dot.awaitingBg', 'esperando trabajo de fondo ({n})', { n: count }) };
+          return { state: pac.state, label: t('sessions.dot.workingBg', 'trabajando en segundo plano ({n})', { n: count }) };
         }
         if (pac.kind === 'otro') {
           const ago = fmtAgo(c.otroSince);
