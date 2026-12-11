@@ -4,14 +4,14 @@ import { node } from './view.js';
 const TIERS = new Set(['novato', 'veterano', 'leyenda']);
 
 const CATALOG = [
-  { id: 'enano', faction: 'comunidad', name: 'Enano herrero', lore: 'Forja juramentos a golpe de martillo.', effect: 'forge', x: '80%', y: '42%', color: 'rgba(255,113,38,.92)' },
-  { id: 'elfo', faction: 'comunidad', name: 'Elfo explorador', lore: 'Lee el viento antes de tensar el arco.', effect: 'leaf', x: '78%', y: '43%', color: 'rgba(68,255,166,.88)' },
-  { id: 'hobbit', faction: 'comunidad', name: 'Hobbit aventurero', lore: 'Pequeños pasos, coraje descomunal.', effect: 'glimmer', x: '28%', y: '34%', color: 'rgba(88,174,255,.92)' },
-  { id: 'mago', faction: 'comunidad', name: 'Mago errante', lore: 'Guarda luz antigua en su cristal.', effect: 'runes', x: '29%', y: '18%', color: 'rgba(120,207,255,.9)' },
-  { id: 'orco-minero', faction: 'horda', name: 'Orco minero', lore: 'Desentierra hierro bajo la montaña.', effect: 'embers', x: '52%', y: '9%', color: 'rgba(255,126,31,.92)' },
-  { id: 'uruk', faction: 'horda', name: 'Uruk berserker', lore: 'Dos filos, una furia sin tregua.', effect: 'rage', x: '50%', y: '28%', color: 'rgba(255,43,20,.88)' },
-  { id: 'jinete-huargo', faction: 'horda', name: 'Jinete de huargo', lore: 'Caza con colmillos y hierro negro.', effect: 'frost', x: '62%', y: '60%', color: 'rgba(210,237,255,.76)' },
-  { id: 'chaman', faction: 'horda', name: 'Chamán orco', lore: 'Habla con el humo de los huesos.', effect: 'spirit', x: '71%', y: '16%', color: 'rgba(74,255,101,.9)' },
+  { id: 'enano', faction: 'comunidad', name: 'Enano herrero', lore: 'Forja juramentos a golpe de martillo.', effect: 'ember', element: 'forge', color: '#ff8a2b', rgb: '255, 138, 43' },
+  { id: 'elfo', faction: 'comunidad', name: 'Elfo explorador', lore: 'Lee el viento antes de tensar el arco.', effect: 'leaf', element: 'nature', color: '#2affc1', rgb: '42, 255, 193' },
+  { id: 'hobbit', faction: 'comunidad', name: 'Hobbit aventurero', lore: 'Pequeños pasos, coraje descomunal.', effect: 'spark', element: 'glimmer', color: '#ffc94a', rgb: '255, 201, 74' },
+  { id: 'mago', faction: 'comunidad', name: 'Mago errante', lore: 'Guarda luz antigua en su cristal.', effect: 'frost', element: 'ice', color: '#7fc8ff', rgb: '127, 200, 255' },
+  { id: 'orco-minero', faction: 'horda', name: 'Orco minero', lore: 'Desentierra hierro bajo la montaña.', effect: 'ember', element: 'cinder', color: '#ff9a3c', rgb: '255, 154, 60' },
+  { id: 'uruk', faction: 'horda', name: 'Uruk berserker', lore: 'Dos filos, una furia sin tregua.', effect: 'ember', element: 'rage', color: '#ff3b1f', rgb: '255, 59, 31' },
+  { id: 'jinete-huargo', faction: 'horda', name: 'Jinete de huargo', lore: 'Caza con colmillos y hierro negro.', effect: 'dust', element: 'dust', color: '#b8c4d6', rgb: '184, 196, 214' },
+  { id: 'chaman', faction: 'horda', name: 'Chamán orco', lore: 'Habla con el humo de los huesos.', effect: 'wisp', element: 'spirit', color: '#7dff5a', rgb: '125, 255, 90' },
 ];
 
 const BY_ID = new Map(CATALOG.map((character) => [character.id, character]));
@@ -50,6 +50,9 @@ const TRANSLATORS = {
   },
 };
 
+const RUNE_SVG = '<svg viewBox="0 0 260 260" aria-hidden="true"><g class="fj-pj-rune__outer" fill="none" stroke="currentColor"><circle cx="130" cy="130" r="112" stroke-width="2" stroke-dasharray="18 8 4 11"/><circle cx="130" cy="130" r="102" stroke-width="1" stroke-dasharray="2 14"/><path d="M130 8v22M130 230v22M8 130h22M230 130h22M43.7 43.7l15.6 15.6M200.7 200.7l15.6 15.6M216.3 43.7l-15.6 15.6M59.3 200.7l-15.6 15.6" stroke-width="5"/><path d="M77 22l8 16-18-3zm106 0-8 16 18-3zM238 77l-16 8 3-18zm0 106-16-8 3 18zM183 238l-8-16 18 3zM77 238l8-16-18 3zM22 183l16-8-3 18zM22 77l16 8-3-18z" fill="currentColor" stroke="none"/></g><g class="fj-pj-rune__inner" fill="none" stroke="currentColor"><circle cx="130" cy="130" r="82" stroke-width="3" stroke-dasharray="5 7 24 9"/><circle cx="130" cy="130" r="69" stroke-width="1.5"/><path d="m130 53 13 16-13 15-13-15zm77 77-16 13-15-13 15-13zm-77 77-13-16 13-15 13 15zm-77-77 16-13 15 13-15 13z" stroke-width="3"/><path d="M94 64l7 17-16-6m81-11-7 17 16-6m21 91-17-7 6 16m-91 21 7-17-16 6M64 94l17 7-6-16m121 9-17 7 6-16m11 81-17-7 6 16M64 166l17-7-6 16" stroke-width="3"/></g></svg>';
+const CROWN_SVG = '<svg viewBox="0 0 68 50" aria-hidden="true"><path d="M8 38 4 13l17 12L34 5l13 20 17-12-4 25Z" fill="#e2b552" stroke="#ffe2a0" stroke-width="2" stroke-linejoin="round"/><path d="M9 38h50v7H9z" fill="#b47a25" stroke="#f5cf72" stroke-width="2"/><path d="m34 21 6 7-6 7-6-7Z" fill="#d9480f" stroke="#ffd38b" stroke-width="1.5"/><g class="fj-pj-throne__crown-spark" fill="#fff8cc"><path d="M59 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></g><circle cx="5" cy="12" r="3" fill="#ffdfa1"/><circle cx="34" cy="5" r="3" fill="#ffdfa1"/><circle cx="63" cy="12" r="3" fill="#ffdfa1"/></svg>';
+
 function factionText(faction) {
   if (faction === 'horda') {
     return {
@@ -86,64 +89,141 @@ export function characterImage(id, tier) {
   return `/img/forja/personajes/${id}-${safeTier}.webp`;
 }
 
-function signatureLayer(info) {
-  const layer = node('span', 'fj-pj-signature');
-  layer.setAttribute('aria-hidden', 'true');
-  layer.appendChild(node('span', 'fj-pj-signature__glow'));
-  if (info.effect === 'runes') layer.appendChild(node('span', 'fj-pj-signature__runes', 'ᚨ · ᚱ · ᛟ · ᚷ'));
-  for (let index = 0; index < 5; index += 1) {
-    const particle = node('i', 'fj-pj-particle');
-    particle.style.setProperty('--fj-particle', String(index));
-    layer.appendChild(particle);
+function seedFor(value) {
+  let seed = 2166136261;
+  for (const character of value) {
+    seed ^= character.charCodeAt(0);
+    seed = Math.imul(seed, 16777619);
   }
-  return layer;
+  return seed >>> 0;
+}
+
+function seededRandom(seed) {
+  let state = seed || 1;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function imageNode(className, src, alt = '') {
+  const image = document.createElement('img');
+  image.className = className;
+  image.src = src;
+  image.alt = alt;
+  image.decoding = 'async';
+  return image;
+}
+
+function ambientParticles(id, count) {
+  const field = node('span', 'fj-pj-particles');
+  field.setAttribute('aria-hidden', 'true');
+  const random = seededRandom(seedFor(`${id}:ambient`));
+  for (let index = 0; index < count; index += 1) {
+    const particle = node('i', 'fj-pj-particle');
+    particle.style.setProperty('--x', `${Math.round(8 + random() * 84)}%`);
+    particle.style.setProperty('--size', `${(3 + random() * 6).toFixed(1)}px`);
+    particle.style.setProperty('--speed', `${(3.2 + random() * 3.1).toFixed(2)}s`);
+    particle.style.setProperty('--delay', `${(-random() * 6.4).toFixed(2)}s`);
+    particle.style.setProperty('--drift', `${Math.round(-24 + random() * 48)}px`);
+    particle.style.setProperty('--rise', `${Math.round(95 + random() * 125)}px`);
+    particle.style.setProperty('--turn', `${Math.round(-90 + random() * 180)}deg`);
+    field.appendChild(particle);
+  }
+  return field;
+}
+
+function burstParticles(id, count) {
+  const field = node('span', 'fj-pj-burst');
+  field.setAttribute('aria-hidden', 'true');
+  const random = seededRandom(seedFor(`${id}:burst`));
+  for (let index = 0; index < count; index += 1) {
+    const angle = (Math.PI * 2 * index) / count;
+    const distance = 60 + random() * 50;
+    const particle = node('i', 'fj-pj-burst__particle');
+    particle.style.setProperty('--x', `${(50 + Math.cos(angle) * 7).toFixed(1)}%`);
+    particle.style.setProperty('--size', `${(3 + random() * 6).toFixed(1)}px`);
+    particle.style.setProperty('--burst-x', `${(Math.cos(angle) * distance).toFixed(1)}px`);
+    particle.style.setProperty('--burst-y', `${(Math.sin(angle) * distance - 34).toFixed(1)}px`);
+    particle.style.setProperty('--burst-offset', `${((index % 4) * 0.035).toFixed(3)}s`);
+    field.appendChild(particle);
+  }
+  return field;
+}
+
+function effectCounts(size, effects) {
+  if (!effects || size === 'thumb') return null;
+  if (size === 'podium' || size === 'podium-1') return { ambient: 12, burst: 10 };
+  if (size === 'panel') return { ambient: 6, burst: 6 };
+  return { ambient: 8, burst: 8 };
 }
 
 export function characterFigure(character, { size = 'card', effects = true } = {}) {
   const info = characterInfo(character?.id);
   if (!info) return null;
   const tier = TIERS.has(character?.tier) ? character.tier : 'novato';
+  const src = characterImage(info.id, tier);
+  const counts = effectCounts(size, effects);
   const figure = node('div', `fj-pj-figure fj-pj-figure--${size}`);
+  if (!counts) figure.classList.add('fj-pj-figure--static');
   figure.dataset.character = info.id;
   figure.dataset.effect = info.effect;
-  figure.style.setProperty('--fj-pj-x', info.x);
-  figure.style.setProperty('--fj-pj-y', info.y);
+  figure.dataset.element = info.element;
+  figure.dataset.faction = info.faction;
   figure.style.setProperty('--fj-pj-color', info.color);
-  figure.append(node('span', 'fj-pj-halo'), node('span', 'fj-pj-shadow'));
-  const image = document.createElement('img');
-  image.className = 'fj-pj-art';
-  image.src = characterImage(info.id, tier);
-  image.alt = info.name;
-  image.decoding = 'async';
-  if (!size.startsWith('podium')) image.loading = 'lazy';
-  figure.appendChild(image);
-  if (effects) figure.appendChild(signatureLayer(info));
+  figure.style.setProperty('--fj-pj-rgb', info.rgb);
+  figure.style.setProperty('--fj-pj-art', `url("${src}")`);
+  figure.style.setProperty('--fj-pj-delay', `${-((seedFor(info.id) % 70) / 10).toFixed(1)}s`);
+
+  if (counts) {
+    const rune = node('span', 'fj-pj-rune');
+    rune.setAttribute('aria-hidden', 'true');
+    rune.innerHTML = RUNE_SVG;
+    const aura = imageNode('fj-pj-aura', src);
+    aura.setAttribute('aria-hidden', 'true');
+    figure.append(
+      rune,
+      node('span', 'fj-pj-pool'),
+      node('span', 'fj-pj-shockwave'),
+      aura,
+      ambientParticles(info.id, counts.ambient),
+      burstParticles(info.id, counts.burst),
+    );
+  }
+
+  const art = imageNode('fj-pj-art', src, info.name);
+  if (!size.startsWith('podium')) art.loading = 'lazy';
+  figure.appendChild(art);
+  if (counts) {
+    const shine = node('span', 'fj-pj-shine');
+    shine.setAttribute('aria-hidden', 'true');
+    figure.appendChild(shine);
+  }
   return figure;
 }
 
-const COMMUNITY_BANNER = '<svg viewBox="0 0 136 180" aria-hidden="true"><path d="M10 16 Q68 5 126 16" fill="none" stroke="#e2b552" stroke-width="5" stroke-linecap="round"/><path d="M16 18 Q68 10 120 18 L116 151 L68 129 L20 151 Z" fill="#681d14" stroke="#e2b552" stroke-width="3"/><path d="M23 27 Q68 20 113 27 L110 139 L68 120 L26 139 Z" fill="none" stroke="#f6c866" stroke-width="1.5" opacity=".68"/><circle cx="68" cy="75" r="25" fill="none" stroke="#e2b552" stroke-width="3"/><path d="M49 66 H87 L81 72 H55 Z M59 74 H77 L75 86 H61 Z M54 87 H82 L88 94 H48 Z" fill="#f3c35d"/><circle cx="68" cy="75" r="9" fill="none" stroke="#fff0a8" stroke-width="2" opacity=".8"/></svg>';
-const HORDE_BANNER = '<svg viewBox="0 0 100 150" aria-hidden="true"><path d="M7 12 Q50 4 93 12" fill="none" stroke="#7a1914" stroke-width="5" stroke-linecap="round"/><path d="M12 15 Q50 8 88 15 L86 132 L50 115 L14 132 Z" fill="#080707" stroke="#9f241b" stroke-width="3"/><path d="M20 25 Q50 19 80 25 L78 119 L50 106 L22 119 Z" fill="none" stroke="#58120f" stroke-width="2"/><path d="M25 66 Q50 43 75 66 Q50 89 25 66 Z" fill="#8f1d16" stroke="#ef4b28" stroke-width="2"/><ellipse cx="50" cy="66" rx="7" ry="17" fill="#ff5a24"/><ellipse cx="50" cy="66" rx="2.5" ry="12" fill="#160606"/></svg>';
-const HORDE_EYE = '<svg viewBox="0 0 120 110" aria-hidden="true"><g class="fj-pj-throne__flames"><path d="M12 62 Q2 47 14 25 Q15 43 27 49 Q22 29 38 11 Q36 38 50 43 Q49 20 61 2 Q70 24 67 44 Q84 34 91 14 Q96 39 87 50 Q107 43 112 29 Q116 53 104 66 Z" fill="#ff481c"/><path d="M18 79 Q7 68 10 54 Q21 67 31 62 Q25 48 36 37 Q40 55 50 57 Q52 39 61 29 Q70 44 68 58 Q80 51 88 37 Q93 53 88 64 Q101 58 112 48 Q111 70 101 80 Z" fill="#ff8a22"/></g><path d="M15 68 Q60 35 105 68 Q60 101 15 68 Z" fill="#2b0705" stroke="#ff5525" stroke-width="4"/><path d="M24 68 Q60 47 96 68 Q60 89 24 68 Z" fill="#ff9b24"/><ellipse cx="60" cy="68" rx="9" ry="24" fill="#ef3518"/><ellipse cx="60" cy="68" rx="3.5" ry="19" fill="#120303"/></svg>';
-const ORBIT_BACK = '<svg viewBox="0 0 210 100" preserveAspectRatio="none" aria-hidden="true"><path d="M7 50 A98 28 0 0 1 203 50"/></svg>';
-const ORBIT_FRONT = '<svg viewBox="0 0 210 100" preserveAspectRatio="none" aria-hidden="true"><path d="M203 50 A98 28 0 0 1 7 50"/></svg>';
+function goldMotes() {
+  const motes = node('span', 'fj-pj-throne__motes');
+  const random = seededRandom(seedFor('throne:gold'));
+  for (let index = 0; index < 12; index += 1) {
+    const mote = node('i');
+    mote.style.setProperty('--x', `${Math.round(7 + random() * 86)}%`);
+    mote.style.setProperty('--size', `${Math.round(2 + random() * 3)}px`);
+    mote.style.setProperty('--speed', `${(3.4 + random() * 2.4).toFixed(2)}s`);
+    mote.style.setProperty('--delay', `${(-random() * 5.8).toFixed(2)}s`);
+    mote.style.setProperty('--drift', `${Math.round(-11 + random() * 22)}px`);
+    motes.appendChild(mote);
+  }
+  return motes;
+}
 
 export function throneEffect(faction) {
   const safeFaction = faction === 'horda' ? 'horda' : 'comunidad';
-  const effect = node('div', `fj-pj-throne fj-pj-throne--${safeFaction}`);
+  const effect = node('div', 'fj-pj-throne');
+  effect.dataset.faction = safeFaction;
   effect.setAttribute('aria-hidden', 'true');
-  if (safeFaction === 'comunidad') effect.appendChild(node('span', 'fj-pj-throne__rays'));
-  const banner = node('span', 'fj-pj-throne__banner');
-  banner.innerHTML = safeFaction === 'horda' ? HORDE_BANNER : COMMUNITY_BANNER;
-  effect.appendChild(banner);
-  if (safeFaction === 'horda') {
-    const eye = node('span', 'fj-pj-throne__eye');
-    eye.innerHTML = HORDE_EYE;
-    effect.appendChild(eye);
-  }
-  const orbitBack = node('span', 'fj-pj-throne__orbit fj-pj-throne__orbit--back');
-  const orbitFront = node('span', 'fj-pj-throne__orbit fj-pj-throne__orbit--front');
-  orbitBack.innerHTML = ORBIT_BACK;
-  orbitFront.innerHTML = ORBIT_FRONT;
-  effect.append(orbitBack, orbitFront);
+  const crown = node('span', 'fj-pj-throne__crown');
+  crown.innerHTML = CROWN_SVG;
+  effect.append(node('span', 'fj-pj-throne__beam'), goldMotes(), crown);
   return effect;
 }

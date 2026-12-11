@@ -10,7 +10,7 @@ La Forja convierte los PRs mergeados de Tolkien en progresión personal, medalla
 ## Archivos
 
 - `compute.js`: funciones puras de normalización, zona `America/Bogota`, niveles, impacto, rachas hábiles, medallas, crónica, temporada y arena.
-- `personajes.js`: catálogo ordenado, asignación determinística por username y tier visual por nivel.
+- `personajes.js`: catálogo ordenado, asignación determinística por posición en el roster (alternando facciones, con fallback al hash por username) y tier visual por nivel.
 - `players.js`: resuelve usuarios de consola + host y su identidad GitHub; atribuye ramas del bot por prefijo.
 - `store.js`: snapshots atómicos privados y públicos, con rutas resueltas por operación.
 - `refresher.js`: carga disco, serializa en una sola cola los ciclos de arranque, periódicos y manuales, y conserva historial incremental.

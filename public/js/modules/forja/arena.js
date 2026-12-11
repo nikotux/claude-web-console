@@ -10,7 +10,6 @@ function podiumPlayer(player, rank, arena) {
   const character = characterInfo(player.character?.id);
   const card = node('article', `fj-podium-player fj-podium-player--${rank}${player.isMe ? ' fj-podium-player--me' : ''}${character ? ' fj-pj-podium-player' : ''}`);
   const mvp = arena.mvp && arena.mvp.displayName === player.displayName && arena.mvp.initials === player.initials;
-  if (mvp) card.appendChild(node('span', 'fj-mvp', t('forja.arena.mvp', 'MVP del día · +{count}', { count: arena.mvp.count })));
   if (character) {
     const stage = node('div', 'fj-pj-podium-stage');
     if (rank === 1) stage.appendChild(throneEffect(player.character.faction || character.faction));
@@ -26,9 +25,12 @@ function podiumPlayer(player, rank, arena) {
   }
   card.appendChild(node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')));
   if (character) card.appendChild(node('span', 'fj-pj-faction-chip', character.factionChip));
+  const scoreRow = node('div', 'fj-pj-score-row');
+  scoreRow.appendChild(node('b', 'fj-season-score', t('forja.arena.rings', '{count} anillos', { count: player.seasonCount || 0 })));
+  if (mvp) scoreRow.appendChild(node('span', 'fj-pj-mvp-chip', t('forja.arena.mvpChip', '🔥 +{count} hoy · MVP', { count: arena.mvp.count })));
   card.append(
     node('span', 'fj-player-title', levelName(player.level)),
-    node('b', 'fj-season-score', t('forja.arena.rings', '{count} anillos', { count: player.seasonCount || 0 })),
+    scoreRow,
     node('span', 'fj-total-score', t('forja.arena.totalRings', '{count} anillos totales', { count: player.total || 0 })),
     node('span', 'fj-mini-stats', t('forja.arena.playerStats', 'Racha {streak} · Hoy +{today}', { streak: player.currentStreak || 0, today: player.todayCount || 0 })),
   );
@@ -42,12 +44,13 @@ function podiumPlayer(player, rank, arena) {
 
 function renderPodium(arena) {
   const section = node('section', 'fj-arena-stage');
+  const byRank = new Map((arena.players || []).map((player) => [Number(player.rank), player]));
+  if (characterInfo(byRank.get(1)?.character?.id)) section.classList.add('fj-podium--heroes');
   const eye = node('div', 'fj-eye');
   eye.setAttribute('aria-hidden', 'true');
   eye.append(node('span'), node('i'));
   section.appendChild(eye);
   const grid = node('div', 'fj-podium-grid');
-  const byRank = new Map((arena.players || []).map((player) => [Number(player.rank), player]));
   const podiumSize = Math.min(3, byRank.size);
   if (podiumSize) grid.classList.add(`fj-podium-grid--${podiumSize}`);
   for (const rank of [2, 1, 3]) {

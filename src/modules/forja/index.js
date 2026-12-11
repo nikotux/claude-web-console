@@ -60,12 +60,13 @@ function publicCharacter(character) {
   return { id: character.id, tier: character.tier, faction: character.faction };
 }
 
-function characterFields(owner, snapshot) {
+function characterFields(owner, snapshot, roster) {
   return {
     character: resolveCharacter({
       username: owner,
       levelNumber: snapshot?.level?.number,
       choice: getCharacterChoice(owner),
+      roster,
     }),
     characters: CHARACTERS,
   };
@@ -159,23 +160,24 @@ export default {
             invalidLogin: status.configured && !status.valid,
           });
         }
+        const roster = [...arenaPlayerOwners().values()];
         let snapshot = getMeSnapshot(owner);
         const refreshing = refreshingSnapshotState({
           owner,
           player,
           snapshot,
         });
-        if (refreshing) return res.json({ ...refreshing, ...characterFields(owner, snapshot) });
+        if (refreshing) return res.json({ ...refreshing, ...characterFields(owner, snapshot, roster) });
         if (!snapshot) snapshot = (await refreshOwner(owner, { rateLimitMs: 0 })).snapshot;
         if (!snapshot) return res.status(503).json({
           configured: true,
           stale: true,
           error: 'La Forja todavía no tiene un snapshot.',
-          ...characterFields(owner, snapshot),
+          ...characterFields(owner, snapshot, roster),
         });
         return res.json({
           ...publicMeSnapshot(snapshot),
-          ...characterFields(owner, snapshot),
+          ...characterFields(owner, snapshot, roster),
         });
       } catch (error) {
         return respondHandlerError(res, 'no se pudo cargar la ficha', error);
@@ -191,12 +193,14 @@ export default {
           return res.status(400).json({ ok: false, error: 'Personaje inválido.' });
         }
         const choice = saveCharacterChoice(owner, id);
+        const roster = [...arenaPlayerOwners().values()];
         return res.json({
           ok: true,
           character: resolveCharacter({
             username: owner,
             levelNumber: getMeSnapshot(owner)?.level?.number,
             choice,
+            roster,
           }),
         });
       } catch (error) {
@@ -256,6 +260,7 @@ export default {
         if (!arena) return res.status(503).json({ error: 'La arena todavía no tiene un snapshot.' });
         const ownSnapshot = configuredPlayer(owner) ? getMeSnapshot(owner) : null;
         const ownersByPlayerId = arenaPlayerOwners();
+        const roster = [...ownersByPlayerId.values()];
         return res.json({
           generatedAt: arena.generatedAt,
           dataAsOf: arena.dataAsOf || null,
@@ -277,6 +282,7 @@ export default {
                 username,
                 levelNumber: player.level?.number,
                 choice: getCharacterChoice(username),
+                roster,
               })),
             };
           }),

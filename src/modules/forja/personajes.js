@@ -12,6 +12,9 @@ export const CHARACTERS = [
 ];
 
 export const CHARACTER_IDS = new Set(CHARACTERS.map((character) => character.id));
+const ROSTER_CHARACTER_ORDER = [
+  'enano', 'uruk', 'elfo', 'orco-minero', 'hobbit', 'chaman', 'mago', 'jinete-huargo',
+];
 
 export function isCharacterId(id) {
   return CHARACTER_IDS.has(id);
@@ -25,15 +28,26 @@ export function tierForLevel(levelNumber) {
   return 'novato';
 }
 
-export function defaultCharacterFor(username) {
+export function defaultCharacterFor(username, roster) {
+  const normalizedUsername = String(username || '').toLowerCase();
+  if (Array.isArray(roster)) {
+    const normalizedRoster = [...new Set(roster
+      .filter((entry) => typeof entry === 'string' && entry)
+      .map((entry) => entry.toLowerCase()))]
+      .sort();
+    const rosterIndex = normalizedRoster.indexOf(normalizedUsername);
+    if (rosterIndex !== -1) {
+      return ROSTER_CHARACTER_ORDER[rosterIndex % ROSTER_CHARACTER_ORDER.length];
+    }
+  }
   const hash = createHash('sha1').update(`forja-pj:${username}`).digest('hex');
   const index = Number.parseInt(hash.slice(0, 8), 16) % CHARACTERS.length;
   return CHARACTERS[index].id;
 }
 
-export function resolveCharacter({ username, levelNumber, choice } = {}) {
+export function resolveCharacter({ username, levelNumber, choice, roster } = {}) {
   const chosen = isCharacterId(choice?.id);
-  const id = chosen ? choice.id : defaultCharacterFor(username);
+  const id = chosen ? choice.id : defaultCharacterFor(username, roster);
   const character = CHARACTERS.find((candidate) => candidate.id === id);
   return {
     id,

@@ -137,6 +137,7 @@
   "forja.arena.rule": "1 merged PR = 1 forged ring",
   "forja.arena.podiumTitle": "The three of the Dark Land",
   "forja.arena.mvp": "MVP of the day · +{count}",
+  "forja.arena.mvpChip": "🔥 +{count} today · MVP",
   "forja.arena.you": "You",
   "forja.arena.unknownPlayer": "Player",
   "forja.arena.rings": "{count} rings",
