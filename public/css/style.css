@@ -322,22 +322,12 @@ html, body {
 .fj-pj-choose:disabled { border-color: var(--forja-gold); color: var(--forja-gold); cursor: default; opacity: .82; }
 .fj-pj-feedback { margin: 14px 0 0; color: var(--cwc-ok); font-size: var(--cwc-fs-xs); text-align: center; }
 .fj-pj-feedback--error { color: var(--cwc-danger-strong); }
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-body,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-aura,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-rune__ring,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-pool { animation: none; }
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-aura { opacity: .24; }
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-pool { opacity: .45; }
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-particles,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-burst,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-shockwave,
-.fj-pj-card:not(.fj-pj-card--selected):not(:hover):not(:focus-within) .fj-pj-shine { display: none; animation: none; }
 .fj-pj-figure--offscreen, .fj-pj-figure--offscreen * { animation-play-state: paused !important; }
 
 @keyframes fj-pj-rune-spin { to { transform: rotate(360deg); } }
 @keyframes fj-pj-rune-spin-reverse { to { transform: rotate(-360deg); } }
-@keyframes fj-pj-hero-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
-@keyframes fj-pj-aura-cast { 0%, 83%, 90%, 100% { opacity: .5; } 85% { opacity: 1; } }
+@keyframes fj-pj-hero-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes fj-pj-aura-cast { 0% { opacity: .42; } 20% { opacity: .62; } 40% { opacity: .45; } 60% { opacity: .64; } 80% { opacity: .48; } 83% { opacity: .55; } 85% { opacity: 1; } 90% { opacity: .6; } 100% { opacity: .42; } }
 @keyframes fj-pj-particle-rise { 0% { opacity: 0; transform: translate3d(0,0,0) rotate(0); } 12% { opacity: .95; } 72% { opacity: .68; } 100% { opacity: 0; transform: translate3d(var(--drift), calc(var(--rise) * -1), 0) rotate(var(--turn)); } }
 @keyframes fj-pj-pool-cast { 0%, 83%, 90%, 100% { opacity: .72; transform: scale(1); } 85% { opacity: 1; transform: scale(1.25); } }
 @keyframes fj-pj-shockwave { 0%, 83% { opacity: 0; transform: translateX(-50%) scale(1); } 84% { opacity: .95; } 91% { opacity: 0; transform: translateX(-50%) scale(1.8); } 100% { opacity: 0; } }
