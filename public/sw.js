@@ -1,5 +1,6 @@
 // Service Worker de Mi Consola — Capa 1 de "aprovechar el navegador como
-// caché persistente". Cachea los estáticos propios (/js, /css, /vendor) para
+// caché persistente". Cachea los estáticos propios (/js, /css, /vendor y
+// /img/forja) para
 // que en cada carga/reconexión salgan del navegador (0 round-trips) en vez de
 // revalidarse uno por uno contra el server. Se auto-invalida por BUILD_ID: el
 // server inyecta el hash de git HEAD al servir /sw.js, así que tras un deploy
@@ -81,8 +82,8 @@ self.addEventListener('fetch', (e) => {
   if (req.mode === 'navigate') return;
   // Datos y auth: nunca cachear.
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/login') || url.pathname.startsWith('/logout')) return;
-  // Solo estáticos cacheables: /js, /css, /vendor.
-  if (!/^\/(js|css|vendor)\//.test(url.pathname)) return;
+  // Solo estáticos cacheables: /js, /css, /vendor y /img/forja.
+  if (!/^\/(js|css|vendor|img\/forja)\//.test(url.pathname)) return;
   e.respondWith(
     caches.open(CACHE).then((cache) =>
       cache.match(req).then((hit) => {

@@ -50,8 +50,39 @@ const TRANSLATORS = {
   },
 };
 
-const RUNE_SVG = '<svg viewBox="0 0 260 260" aria-hidden="true"><g class="fj-pj-rune__outer" fill="none" stroke="currentColor"><circle cx="130" cy="130" r="112" stroke-width="2" stroke-dasharray="18 8 4 11"/><circle cx="130" cy="130" r="102" stroke-width="1" stroke-dasharray="2 14"/><path d="M130 8v22M130 230v22M8 130h22M230 130h22M43.7 43.7l15.6 15.6M200.7 200.7l15.6 15.6M216.3 43.7l-15.6 15.6M59.3 200.7l-15.6 15.6" stroke-width="5"/><path d="M77 22l8 16-18-3zm106 0-8 16 18-3zM238 77l-16 8 3-18zm0 106-16-8 3 18zM183 238l-8-16 18 3zM77 238l8-16-18 3zM22 183l16-8-3 18zM22 77l16 8-3-18z" fill="currentColor" stroke="none"/></g><g class="fj-pj-rune__inner" fill="none" stroke="currentColor"><circle cx="130" cy="130" r="82" stroke-width="3" stroke-dasharray="5 7 24 9"/><circle cx="130" cy="130" r="69" stroke-width="1.5"/><path d="m130 53 13 16-13 15-13-15zm77 77-16 13-15-13 15-13zm-77 77-13-16 13-15 13 15zm-77-77 16-13 15 13-15 13z" stroke-width="3"/><path d="M94 64l7 17-16-6m81-11-7 17 16-6m21 91-17-7 6 16m-91 21 7-17-16 6M64 94l17 7-6-16m121 9-17 7 6-16m11 81-17-7 6 16M64 166l17-7-6 16" stroke-width="3"/></g></svg>';
-const CROWN_SVG = '<svg viewBox="0 0 68 50" aria-hidden="true"><path d="M8 38 4 13l17 12L34 5l13 20 17-12-4 25Z" fill="#e2b552" stroke="#ffe2a0" stroke-width="2" stroke-linejoin="round"/><path d="M9 38h50v7H9z" fill="#b47a25" stroke="#f5cf72" stroke-width="2"/><path d="m34 21 6 7-6 7-6-7Z" fill="#d9480f" stroke="#ffd38b" stroke-width="1.5"/><g class="fj-pj-throne__crown-spark" fill="#fff8cc"><path d="M59 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></g><circle cx="5" cy="12" r="3" fill="#ffdfa1"/><circle cx="34" cy="5" r="3" fill="#ffdfa1"/><circle cx="63" cy="12" r="3" fill="#ffdfa1"/></svg>';
+const RUNE_OUTER_SVG = '<svg viewBox="0 0 260 260" aria-hidden="true"><g fill="none" stroke="currentColor" opacity=".2" stroke-width="10"><circle cx="130" cy="130" r="112"/><circle cx="130" cy="130" r="102"/><path d="M130 8v22M130 230v22M8 130h22M230 130h22M43.7 43.7l15.6 15.6M200.7 200.7l15.6 15.6M216.3 43.7l-15.6 15.6M59.3 200.7l-15.6 15.6"/></g><g fill="none" stroke="currentColor"><circle cx="130" cy="130" r="112" stroke-width="2" stroke-dasharray="18 8 4 11"/><circle cx="130" cy="130" r="102" stroke-width="1" stroke-dasharray="2 14"/><path d="M130 8v22M130 230v22M8 130h22M230 130h22M43.7 43.7l15.6 15.6M200.7 200.7l15.6 15.6M216.3 43.7l-15.6 15.6M59.3 200.7l-15.6 15.6" stroke-width="5"/><path d="M77 22l8 16-18-3zm106 0-8 16 18-3zM238 77l-16 8 3-18zm0 106-16-8 3 18zM183 238l-8-16 18 3zM77 238l8-16-18 3zM22 183l16-8-3 18zM22 77l16 8-3-18z" fill="currentColor" stroke="none"/></g></svg>';
+const RUNE_INNER_SVG = '<svg viewBox="0 0 260 260" aria-hidden="true"><g fill="none" stroke="currentColor" opacity=".2" stroke-width="10"><circle cx="130" cy="130" r="82"/><circle cx="130" cy="130" r="69"/><path d="m130 53 13 16-13 15-13-15zm77 77-16 13-15-13 15-13zm-77 77-13-16 13-15 13 15zm-77-77 16-13 15 13-15 13z"/></g><g fill="none" stroke="currentColor"><circle cx="130" cy="130" r="82" stroke-width="3" stroke-dasharray="5 7 24 9"/><circle cx="130" cy="130" r="69" stroke-width="1.5"/><path d="m130 53 13 16-13 15-13-15zm77 77-16 13-15-13 15-13zm-77 77-13-16 13-15 13 15zm-77-77 16-13 15 13-15 13z" stroke-width="3"/><path d="M94 64l7 17-16-6m81-11-7 17 16-6m21 91-17-7 6 16m-91 21 7-17-16 6M64 94l17 7-6-16m121 9-17 7 6-16m11 81-17-7 6 16M64 166l17-7-6 16" stroke-width="3"/></g></svg>';
+const CROWN_SVG = '<svg viewBox="0 0 68 50" aria-hidden="true"><defs><filter id="fj-pj-crown-glow" x="-40%" y="-50%" width="180%" height="200%"><feGaussianBlur stdDeviation="4"/></filter></defs><path d="M8 38 4 13l17 12L34 5l13 20 17-12-4 25Z" fill="none" stroke="#ffc94a" stroke-width="6" opacity=".65" filter="url(#fj-pj-crown-glow)"/><path d="M8 38 4 13l17 12L34 5l13 20 17-12-4 25Z" fill="#e2b552" stroke="#ffe2a0" stroke-width="2" stroke-linejoin="round"/><path d="M9 38h50v7H9z" fill="#b47a25" stroke="#f5cf72" stroke-width="2"/><path d="m34 21 6 7-6 7-6-7Z" fill="#d9480f" stroke="#ffd38b" stroke-width="1.5"/><g class="fj-pj-throne__crown-spark" fill="#fff8cc"><path d="M59 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></g><circle cx="5" cy="12" r="3" fill="#ffdfa1"/><circle cx="34" cy="5" r="3" fill="#ffdfa1"/><circle cx="63" cy="12" r="3" fill="#ffdfa1"/></svg>';
+
+const effectTargets = new Set();
+let effectObserver = null;
+
+function pruneEffectTargets() {
+  effectTargets.forEach((target) => {
+    if (target.isConnected) return;
+    effectObserver?.unobserve(target);
+    effectTargets.delete(target);
+  });
+}
+
+function observeEffectsTarget(target) {
+  if (typeof IntersectionObserver === 'undefined' || !target) return;
+  if (effectTargets.has(target)) return;
+  requestAnimationFrame(() => {
+    if (!target.isConnected) return;
+    pruneEffectTargets();
+    if (!effectObserver) {
+      effectObserver = new IntersectionObserver((entries) => {
+        pruneEffectTargets();
+        entries.forEach((entry) => {
+          entry.target.classList.toggle('fj-pj-figure--offscreen', !entry.isIntersecting);
+        });
+      }, { rootMargin: '120px' });
+    }
+    effectTargets.add(target);
+    effectObserver.observe(target);
+  });
+}
 
 function factionText(faction) {
   if (faction === 'horda') {
@@ -87,6 +118,11 @@ export function charactersCatalog() {
 export function characterImage(id, tier) {
   const safeTier = TIERS.has(tier) ? tier : 'novato';
   return `/img/forja/personajes/${id}-${safeTier}.webp`;
+}
+
+export function characterAuraImage(id, tier) {
+  const safeTier = TIERS.has(tier) ? tier : 'novato';
+  return `/img/forja/personajes/${id}-${safeTier}-aura.webp`;
 }
 
 function seedFor(value) {
@@ -178,27 +214,36 @@ export function characterFigure(character, { size = 'card', effects = true } = {
   if (counts) {
     const rune = node('span', 'fj-pj-rune');
     rune.setAttribute('aria-hidden', 'true');
-    rune.innerHTML = RUNE_SVG;
-    const aura = imageNode('fj-pj-aura', src);
+    const outerRune = node('span', 'fj-pj-rune__ring fj-pj-rune__outer');
+    const innerRune = node('span', 'fj-pj-rune__ring fj-pj-rune__inner');
+    outerRune.innerHTML = RUNE_OUTER_SVG;
+    innerRune.innerHTML = RUNE_INNER_SVG;
+    rune.append(outerRune, innerRune);
+    const aura = imageNode('fj-pj-aura', characterAuraImage(info.id, tier));
     aura.setAttribute('aria-hidden', 'true');
     figure.append(
       rune,
       node('span', 'fj-pj-pool'),
       node('span', 'fj-pj-shockwave'),
-      aura,
       ambientParticles(info.id, counts.ambient),
       burstParticles(info.id, counts.burst),
     );
+    if (size === 'card') aura.loading = 'lazy';
+    const body = node('span', 'fj-pj-body');
+    const art = imageNode('fj-pj-art', src, info.name);
+    if (size === 'card') art.loading = 'lazy';
+    const shine = node('span', 'fj-pj-shine');
+    shine.setAttribute('aria-hidden', 'true');
+    shine.appendChild(node('span', 'fj-pj-shine__sweep'));
+    body.append(aura, art, shine);
+    figure.appendChild(body);
+    observeEffectsTarget(figure);
+    return figure;
   }
 
   const art = imageNode('fj-pj-art', src, info.name);
-  if (!size.startsWith('podium')) art.loading = 'lazy';
+  if (size === 'card') art.loading = 'lazy';
   figure.appendChild(art);
-  if (counts) {
-    const shine = node('span', 'fj-pj-shine');
-    shine.setAttribute('aria-hidden', 'true');
-    figure.appendChild(shine);
-  }
   return figure;
 }
 
@@ -225,5 +270,8 @@ export function throneEffect(faction) {
   const crown = node('span', 'fj-pj-throne__crown');
   crown.innerHTML = CROWN_SVG;
   effect.append(node('span', 'fj-pj-throne__beam'), goldMotes(), crown);
+  queueMicrotask(() => {
+    if (effect.parentElement) observeEffectsTarget(effect.parentElement);
+  });
   return effect;
 }

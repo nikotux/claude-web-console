@@ -53,7 +53,8 @@ function focusForjaEntry(mountEl) {
 function openForgeModal(ctx, me, mountEl, onChangeLogin) {
   let currentMe = me;
   let arena = null;
-  let arenaPromise = null;
+  let arenaPromise = api('/api/forja/arena');
+  arenaPromise.catch(() => {});
   let arenaVersion = 0;
   const opener = document.activeElement;
   const modal = ctx.dialog.openModal({

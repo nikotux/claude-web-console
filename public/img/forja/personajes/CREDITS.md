@@ -50,3 +50,5 @@ Las 24 imágenes se procesaron de forma uniforme con Sharp cargado mediante `cre
 - margen aproximado del 4 % y base común de 31 px para apoyar los pies o patas sobre el mismo podio;
 - WebP con alfa, `quality: 76`, `alphaQuality: 90` y `effort: 6`;
 - peso individual máximo inferior a 140 KiB.
+
+Para PEND-1235, los 24 artes se redimensionaron a 384 × 384 px (`quality: 82`, `alphaQuality: 90`, `effort: 6`) y se generaron auras WebP de 192 × 192 px desde los originales de 768 px, con un núcleo de contorno y un halo difuso pre-horneados en el color elemental de cada personaje.
