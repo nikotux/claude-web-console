@@ -6,9 +6,12 @@ import { playerIdFor } from './compute.js';
 import {
   GITHUB_LOGIN_RE, githubLoginStatusForUsername, playerForUsername, resolvePlayers,
 } from './players.js';
+import {
+  CHARACTERS, isCharacterId, resolveCharacter,
+} from './personajes.js';
 import { refreshOwner, startRefresher } from './refresher.js';
 import {
-  getArenaSnapshot, getMeSnapshot, saveGithubProfile,
+  getArenaSnapshot, getCharacterChoice, getMeSnapshot, saveCharacterChoice, saveGithubProfile,
 } from './store.js';
 
 const VALIDATION_WINDOW_MS = 60 * 1000;
@@ -16,8 +19,10 @@ const VALIDATION_MAX_PER_WINDOW = 8;
 const MAX_VALIDATION_BUCKETS = 500;
 const AUTOMATIC_REFRESH_COOLDOWN_MS = 30 * 1000;
 const MAX_AUTOMATIC_REFRESH_OWNERS = 500;
+const ARENA_PLAYER_OWNERS_CACHE_MS = 60 * 1000;
 const validationBuckets = new Map();
 const automaticRefreshByOwner = new Map();
+let arenaPlayerOwnersCache = null;
 
 function ownerOf(req) {
   // El principal por token (CLI/automatización del host) no trae username:
@@ -39,6 +44,31 @@ function setBounded(map, key, value, maxEntries, expired) {
 
 function configuredPlayer(owner) {
   return playerForUsername(owner, resolvePlayers({ warnDuplicateClaims: false }));
+}
+
+function arenaPlayerOwners(now = Date.now()) {
+  if (arenaPlayerOwnersCache && now < arenaPlayerOwnersCache.expiresAt) {
+    return arenaPlayerOwnersCache.value;
+  }
+  const value = new Map(resolvePlayers({ warnDuplicateClaims: false })
+    .map((player) => [playerIdFor(player.username), player.username]));
+  arenaPlayerOwnersCache = { value, expiresAt: now + ARENA_PLAYER_OWNERS_CACHE_MS };
+  return value;
+}
+
+function publicCharacter(character) {
+  return { id: character.id, tier: character.tier, faction: character.faction };
+}
+
+function characterFields(owner, snapshot) {
+  return {
+    character: resolveCharacter({
+      username: owner,
+      levelNumber: snapshot?.level?.number,
+      choice: getCharacterChoice(owner),
+    }),
+    characters: CHARACTERS,
+  };
 }
 
 function sameLogin(left, right) {
@@ -135,16 +165,42 @@ export default {
           player,
           snapshot,
         });
-        if (refreshing) return res.json(refreshing);
+        if (refreshing) return res.json({ ...refreshing, ...characterFields(owner, snapshot) });
         if (!snapshot) snapshot = (await refreshOwner(owner, { rateLimitMs: 0 })).snapshot;
         if (!snapshot) return res.status(503).json({
           configured: true,
           stale: true,
           error: 'La Forja todavía no tiene un snapshot.',
+          ...characterFields(owner, snapshot),
         });
-        return res.json(publicMeSnapshot(snapshot));
+        return res.json({
+          ...publicMeSnapshot(snapshot),
+          ...characterFields(owner, snapshot),
+        });
       } catch (error) {
         return respondHandlerError(res, 'no se pudo cargar la ficha', error);
+      }
+    });
+
+    r.post('/character', (req, res) => {
+      try {
+        const owner = ownerOf(req);
+        if (!owner) return res.status(401).json({ ok: false, error: 'No autenticado.' });
+        const id = req.body?.id;
+        if (!isCharacterId(id)) {
+          return res.status(400).json({ ok: false, error: 'Personaje inválido.' });
+        }
+        const choice = saveCharacterChoice(owner, id);
+        return res.json({
+          ok: true,
+          character: resolveCharacter({
+            username: owner,
+            levelNumber: getMeSnapshot(owner)?.level?.number,
+            choice,
+          }),
+        });
+      } catch (error) {
+        return respondHandlerError(res, 'no se pudo guardar el personaje', error);
       }
     });
 
@@ -199,6 +255,7 @@ export default {
         const arena = getArenaSnapshot();
         if (!arena) return res.status(503).json({ error: 'La arena todavía no tiene un snapshot.' });
         const ownSnapshot = configuredPlayer(owner) ? getMeSnapshot(owner) : null;
+        const ownersByPlayerId = arenaPlayerOwners();
         return res.json({
           generatedAt: arena.generatedAt,
           dataAsOf: arena.dataAsOf || null,
@@ -207,10 +264,22 @@ export default {
           gaps: arena.gaps,
           mvp: arena.mvp,
           missions: ownSnapshot?.mission || null,
-          players: (arena.players || []).map((player) => ({
-            ...player,
-            isMe: player.playerId === playerIdFor(owner),
-          })),
+          players: (arena.players || []).map((player) => {
+            const username = ownersByPlayerId.get(player.playerId);
+            const result = {
+              ...player,
+              isMe: player.playerId === playerIdFor(owner),
+            };
+            if (!username) return result;
+            return {
+              ...result,
+              character: publicCharacter(resolveCharacter({
+                username,
+                levelNumber: player.level?.number,
+                choice: getCharacterChoice(username),
+              })),
+            };
+          }),
         });
       } catch (error) {
         return respondHandlerError(res, 'no se pudo cargar la arena', error);

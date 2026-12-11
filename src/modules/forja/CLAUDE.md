@@ -10,6 +10,7 @@ La Forja convierte los PRs mergeados de Tolkien en progresión personal, medalla
 ## Archivos
 
 - `compute.js`: funciones puras de normalización, zona `America/Bogota`, niveles, impacto, rachas hábiles, medallas, crónica, temporada y arena.
+- `personajes.js`: catálogo ordenado, asignación determinística por username y tier visual por nivel.
 - `players.js`: resuelve usuarios de consola + host y su identidad GitHub; atribuye ramas del bot por prefijo.
 - `store.js`: snapshots atómicos privados y públicos, con rutas resueltas por operación.
 - `refresher.js`: carga disco, serializa en una sola cola los ciclos de arranque, periódicos y manuales, y conserva historial incremental.
@@ -27,8 +28,9 @@ El login se cambia desde el modal, no editando `instance.json` a mano. `loadInst
 
 | Método | Ruta | Contrato |
 |---|---|---|
-| GET | `/api/forja/me` | Snapshot privado del principal sin `prs`; el historial completo queda solo en `me.json` para el refresher. Sin `identity.github`: `{configured:false,hint:'identity.github'}`. |
-| GET | `/api/forja/arena` | Temporada, brechas, MVP, misión propia y campos públicos de cada jugador; cada jugador lleva un `playerId` opaco estable y `isMe` se determina comparando ese identificador. |
+| GET | `/api/forja/me` | Snapshot privado del principal sin `prs`, más `character:{id,tier,faction,chosen}` y el catálogo `characters:[{id,faction}]`; el historial completo queda solo en `me.json` para el refresher. Sin snapshot, el personaje usa tier `novato`; la respuesta temprana `configured:false` conserva su forma y omite ambos campos. |
+| GET | `/api/forja/arena` | Temporada, brechas, MVP, misión propia y campos públicos de cada jugador; cada jugador lleva un `playerId` opaco estable, `isMe` y, cuando el id puede resolverse, `character:{id,tier,faction}`. |
+| POST | `/api/forja/character` | Body owner-scoped `{id}`; persiste una elección válida y responde `{ok:true,character:{id,tier,faction,chosen}}`. |
 | POST | `/api/forja/validate-login` | Body `{login}` owner-scoped, rate-limit 8/min. Valida formato y existencia por el lector canónico; responde `{ok,exists,canonicalLogin,name}` y 503 si GitHub entrega datos stale. |
 | POST | `/api/forja/refresh` | Refresca únicamente al dueño derivado del principal; ignora repeticiones dentro de 60 segundos. |
 
@@ -36,6 +38,7 @@ El login se cambia desde el modal, no editando `instance.json` a mano. `loadInst
 
 - Dueño: `userDataDir(owner)/forja/me.json`.
 - Perfil GitHub validado: `userDataDir(owner)/forja/github-profile.json` con login canónico, nombre público y fecha; solo sirve como fallback de `displayName` cuando `identity.name` está vacío.
+- Personaje elegido: `userDataDir(owner)/forja/character.json` con `{id,chosenAt}`; un id ausente o inválido cae en una asignación determinística sin escritura.
 - Arena pública: `userDataDir(hostUser())/forja/arena.json`.
 - Historial acumulado del bot: `userDataDir(hostUser())/forja/bot-prs.json`.
 - Caché de GitHub: `~/.cwc-data/comms/pr-author-cache/`, administrada por el lector canónico host-global de `comms`.

@@ -1,18 +1,32 @@
 import { t } from '../../ui/i18n.js';
 import {
+  characterFigure, characterInfo, throneEffect,
+} from './personajes.js';
+import {
   formatSeason, levelCode, levelName, node, percent, staleLabel,
 } from './view.js';
 
 function podiumPlayer(player, rank, arena) {
-  const card = node('article', `fj-podium-player fj-podium-player--${rank}${player.isMe ? ' fj-podium-player--me' : ''}`);
+  const character = characterInfo(player.character?.id);
+  const card = node('article', `fj-podium-player fj-podium-player--${rank}${player.isMe ? ' fj-podium-player--me' : ''}${character ? ' fj-pj-podium-player' : ''}`);
   const mvp = arena.mvp && arena.mvp.displayName === player.displayName && arena.mvp.initials === player.initials;
   if (mvp) card.appendChild(node('span', 'fj-mvp', t('forja.arena.mvp', 'MVP del día · +{count}', { count: arena.mvp.count })));
-  const avatar = node('div', 'fj-arena-avatar', player.initials || '—');
-  avatar.appendChild(node('span', 'fj-arena-level', levelCode(player.level)));
-  if (player.isMe) avatar.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
+  if (character) {
+    const stage = node('div', 'fj-pj-podium-stage');
+    if (rank === 1) stage.appendChild(throneEffect(player.character.faction || character.faction));
+    stage.appendChild(characterFigure(player.character, { size: rank === 1 ? 'podium-1' : 'podium', effects: true }));
+    stage.appendChild(node('span', 'fj-arena-level', levelCode(player.level)));
+    if (player.isMe) stage.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
+    card.appendChild(stage);
+  } else {
+    const avatar = node('div', 'fj-arena-avatar', player.initials || '—');
+    avatar.appendChild(node('span', 'fj-arena-level', levelCode(player.level)));
+    if (player.isMe) avatar.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
+    card.appendChild(avatar);
+  }
+  card.appendChild(node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')));
+  if (character) card.appendChild(node('span', 'fj-pj-faction-chip', character.factionChip));
   card.append(
-    avatar,
-    node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')),
     node('span', 'fj-player-title', levelName(player.level)),
     node('b', 'fj-season-score', t('forja.arena.rings', '{count} anillos', { count: player.seasonCount || 0 })),
     node('span', 'fj-total-score', t('forja.arena.totalRings', '{count} anillos totales', { count: player.total || 0 })),
@@ -54,8 +68,15 @@ function characterPanel(me, privateData) {
     panel.appendChild(node('p', 'fj-empty', t('forja.arena.notRanked', 'Tu personaje todavía no aparece en esta temporada.')));
     return panel;
   }
-  const main = node('div', 'fj-character-main');
-  const avatar = node('div', 'fj-character-avatar', me.initials || '—');
+  const selectedCharacter = characterInfo(privateData.character?.id || me.character?.id);
+  const main = node('div', `fj-character-main${selectedCharacter ? ' fj-pj-character-main' : ''}`);
+  let avatar;
+  if (selectedCharacter) {
+    avatar = node('div', 'fj-pj-panel-stage');
+    avatar.appendChild(characterFigure(privateData.character || me.character, { size: 'panel', effects: true }));
+  } else {
+    avatar = node('div', 'fj-character-avatar', me.initials || '—');
+  }
   const copy = node('div');
   copy.append(
     node('strong', 'fj-character-level', `${levelCode(me.level)} · ${levelName(me.level)}`),

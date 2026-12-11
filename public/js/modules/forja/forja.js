@@ -51,8 +51,10 @@ function focusForjaEntry(mountEl) {
 }
 
 function openForgeModal(ctx, me, mountEl, onChangeLogin) {
+  let currentMe = me;
   let arena = null;
   let arenaPromise = null;
+  let arenaVersion = 0;
   const opener = document.activeElement;
   const modal = ctx.dialog.openModal({
     title: t('forja.modal.title', 'La Forja'),
@@ -102,6 +104,20 @@ function openForgeModal(ctx, me, mountEl, onChangeLogin) {
   toolbar.append(tabs, changeLogin);
   modal.body.append(toolbar, panel);
 
+  const chooseCharacter = async (id) => {
+    const result = await api('/api/forja/character', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    currentMe = { ...currentMe, character: result.character };
+    me.character = result.character;
+    arena = null;
+    arenaPromise = null;
+    arenaVersion += 1;
+    return result.character;
+  };
+
   const activate = (name) => {
     const isSalon = name === 'salon';
     salonButton.classList.toggle('fj-tab--active', isSalon);
@@ -112,21 +128,25 @@ function openForgeModal(ctx, me, mountEl, onChangeLogin) {
     arenaButton.tabIndex = isSalon ? -1 : 0;
     panel.setAttribute('aria-labelledby', isSalon ? salonButton.id : arenaButton.id);
     if (isSalon) {
-      renderSalon(panel, me, ctx);
+      renderSalon(panel, currentMe, { ...ctx, onChooseCharacter: chooseCharacter });
       return;
     }
     if (arena) {
-      renderArena(panel, arena, me, ctx);
+      renderArena(panel, arena, currentMe, ctx);
       return;
     }
     panel.textContent = '';
     panel.appendChild(loadingPanel(t('forja.arena.loading', 'Abriendo la arena…')));
+    const requestVersion = arenaVersion;
     if (!arenaPromise) arenaPromise = api('/api/forja/arena');
-    arenaPromise.then((data) => {
+    const pendingArena = arenaPromise;
+    pendingArena.then((data) => {
+      if (requestVersion !== arenaVersion) return;
       arena = data;
-      if (arenaButton.getAttribute('aria-selected') === 'true') renderArena(panel, arena, me, ctx);
+      if (arenaButton.getAttribute('aria-selected') === 'true') renderArena(panel, arena, currentMe, ctx);
     }).catch((error) => {
-      arenaPromise = null;
+      if (pendingArena === arenaPromise) arenaPromise = null;
+      if (requestVersion !== arenaVersion) return;
       if (arenaButton.getAttribute('aria-selected') !== 'true') return;
       panel.textContent = '';
       panel.appendChild(errorPanel(error, () => activate('arena')));

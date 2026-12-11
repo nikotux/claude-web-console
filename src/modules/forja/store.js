@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeJsonAtomic } from '../../core/atomic-write.js';
 import { hostUser, userDataDir } from '../../core/user-space.js';
+import { isCharacterId } from './personajes.js';
 
 const snapshots = new Map();
 let arena = null;
@@ -11,6 +12,7 @@ let botPrs = null;
 // una constante de módulo (invariante multi-tenant BUG-2185).
 function meFile(owner) { return path.join(userDataDir(owner), 'forja', 'me.json'); }
 function githubProfileFile(owner) { return path.join(userDataDir(owner), 'forja', 'github-profile.json'); }
+function characterFile(owner) { return path.join(userDataDir(owner), 'forja', 'character.json'); }
 function arenaFile() { return path.join(userDataDir(hostUser()), 'forja', 'arena.json'); }
 function botPrsFile() { return path.join(userDataDir(hostUser()), 'forja', 'bot-prs.json'); }
 
@@ -62,6 +64,21 @@ export function saveGithubProfile(owner, profile) {
     validatedAt: new Date().toISOString(),
   };
   writeJsonAtomic(githubProfileFile(owner), next, { space: 2 });
+  return next;
+}
+
+export function getCharacterChoice(owner) {
+  const saved = readJson(characterFile(owner));
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !isCharacterId(saved.id)) return null;
+  return {
+    id: saved.id,
+    chosenAt: typeof saved.chosenAt === 'string' ? saved.chosenAt : null,
+  };
+}
+
+export function saveCharacterChoice(owner, id) {
+  const next = { id, chosenAt: new Date().toISOString() };
+  writeJsonAtomic(characterFile(owner), next, { space: 2 });
   return next;
 }
 
