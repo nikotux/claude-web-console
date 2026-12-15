@@ -1,12 +1,17 @@
 import { t } from '../../ui/i18n.js';
-import {
-  characterFigure, characterInfo, throneEffect,
-} from './personajes.js';
-import {
-  formatSeason, levelCode, levelName, node, percent, staleLabel,
-} from './view.js';
+import { achievementName, leagueName, missionTitle } from './catalog.js';
+import { characterFigure, characterInfo, throneEffect } from './personajes.js';
+import { heroCanvas } from './sprites.js';
+import { countdownParts, relativeTime } from './ui/format.js';
+import { segmentedBar, tierInfo } from './ui/widgets.js';
+import { formatSeason, levelCode, levelName, node, staleLabel } from './view.js';
 
-function podiumPlayer(player, rank, arena) {
+function leagueChip(league, catalog) {
+  const id = typeof league === 'string' ? league : league?.id;
+  return node('span', `fj-league-chip${id ? ` fj-league-chip--${id}` : ''}`, leagueName(id, catalog));
+}
+
+function podiumPlayer(player, rank, arena, catalog) {
   const character = characterInfo(player.character?.id);
   const card = node('article', `fj-podium-player fj-podium-player--${rank}${player.isMe ? ' fj-podium-player--me' : ''}${character ? ' fj-pj-podium-player' : ''}`);
   const mvp = arena.mvp && arena.mvp.displayName === player.displayName && arena.mvp.initials === player.initials;
@@ -23,26 +28,29 @@ function podiumPlayer(player, rank, arena) {
     if (player.isMe) avatar.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
     card.appendChild(avatar);
   }
-  card.appendChild(node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')));
-  if (character) card.appendChild(node('span', 'fj-pj-faction-chip', character.factionChip));
+  card.append(
+    node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')),
+    leagueChip(player.league, catalog),
+  );
   const scoreRow = node('div', 'fj-pj-score-row');
   scoreRow.appendChild(node('b', 'fj-season-score', t('forja.arena.rings', '{count} anillos', { count: player.seasonCount || 0 })));
   if (mvp) scoreRow.appendChild(node('span', 'fj-pj-mvp-chip', t('forja.arena.mvpChip', '🔥 +{count} hoy · MVP', { count: arena.mvp.count })));
   card.append(
     node('span', 'fj-player-title', levelName(player.level)),
     scoreRow,
-    node('span', 'fj-total-score', t('forja.arena.totalRings', '{count} anillos totales', { count: player.total || 0 })),
-    node('span', 'fj-mini-stats', t('forja.arena.playerStats', 'Racha {streak} · Hoy +{today}', { streak: player.currentStreak || 0, today: player.todayCount || 0 })),
+    node('span', 'fj-total-score', player.xp !== undefined
+      ? t('forja.arena.totalXp', '{count} XP total', { count: Number(player.xp) || 0 })
+      : t('forja.arena.totalRings', '{count} anillos totales', { count: player.total || 0 })),
   );
   const gap = (arena.gaps || []).find((item) => item.toRank === rank);
   if (gap) card.appendChild(node('span', 'fj-gap', rank === 2
     ? t('forja.arena.behindThrone', '{count} detrás del trono', { count: gap.value })
     : t('forja.arena.behindPrevious', '{count} detrás del puesto anterior', { count: gap.value })));
-  card.appendChild(node('div', 'fj-pedestal', rank));
+  card.appendChild(node('div', 'fj-pedestal', `${rank}º`));
   return card;
 }
 
-function renderPodium(arena) {
+function renderPodium(arena, catalog) {
   const section = node('section', 'fj-arena-stage');
   const byRank = new Map((arena.players || []).map((player) => [Number(player.rank), player]));
   if (characterInfo(byRank.get(1)?.character?.id)) section.classList.add('fj-podium--heroes');
@@ -55,155 +63,189 @@ function renderPodium(arena) {
   if (podiumSize) grid.classList.add(`fj-podium-grid--${podiumSize}`);
   for (const rank of [2, 1, 3]) {
     const player = byRank.get(rank);
-    if (player) grid.appendChild(podiumPlayer(player, rank, arena));
+    if (player) grid.appendChild(podiumPlayer(player, rank, arena, catalog));
   }
   if (!grid.children.length) grid.appendChild(node('p', 'fj-empty', t('forja.arena.empty', 'La arena todavía espera a sus primeros jugadores.')));
   section.appendChild(grid);
   return section;
 }
 
-function characterPanel(me, privateData) {
-  const panel = node('article', 'fj-game-panel');
-  const head = node('div', 'fj-game-head');
-  head.append(node('h2', '', t('forja.arena.characterTitle', 'Tu personaje')), node('span', '', t('forja.arena.activePlayer', 'Jugador activo')));
-  panel.appendChild(head);
-  if (!me) {
-    panel.appendChild(node('p', 'fj-empty', t('forja.arena.notRanked', 'Tu personaje todavía no aparece en esta temporada.')));
-    return panel;
-  }
-  const selectedCharacter = characterInfo(privateData.character?.id || me.character?.id);
-  const main = node('div', `fj-character-main${selectedCharacter ? ' fj-pj-character-main' : ''}`);
-  let avatar;
-  if (selectedCharacter) {
-    avatar = node('div', 'fj-pj-panel-stage');
-    avatar.appendChild(characterFigure(privateData.character || me.character, { size: 'panel', effects: true }));
-  } else {
-    avatar = node('div', 'fj-character-avatar', me.initials || '—');
-  }
-  const copy = node('div');
-  copy.append(
-    node('strong', 'fj-character-level', `${levelCode(me.level)} · ${levelName(me.level)}`),
-    node('span', 'fj-character-handle', me.displayName || privateData.displayName || ''),
-  );
-  const progress = privateData.level?.nextLevelProgress || { cur: privateData.total || 0, max: privateData.total || 1, remaining: 0 };
-  copy.appendChild(node('p', '', t('forja.arena.levelProgress', '{cur}/{max} anillos hacia el próximo nivel', { cur: progress.cur, max: progress.max })));
-  const label = node('div', 'fj-bar-label');
-  label.append(node('span', '', t('forja.arena.forgeFire', 'Fuego de la Forja')), node('span', '', `${Math.round(percent(progress.cur, progress.max))}%`));
-  const track = node('div', 'fj-arena-xp');
-  const fill = node('i');
-  fill.style.width = `${percent(progress.cur, progress.max)}%`;
-  track.appendChild(fill);
-  copy.append(label, track);
-  main.append(avatar, copy);
-  panel.appendChild(main);
-  const stats = node('div', 'fj-stats-grid');
-  const unlocked = (privateData.medals || []).filter((medal) => medal.unlocked).length;
-  const values = [
-    [t('forja.arena.stat.streak', 'Racha'), t('forja.arena.stat.days', '{count} días', { count: me.currentStreak || 0 })],
-    [t('forja.arena.stat.today', 'Hoy'), `+${me.todayCount || 0}`],
-    [t('forja.arena.stat.medals', 'Trofeos'), `${unlocked}/${(privateData.medals || []).length}`],
-    [t('forja.arena.stat.rank', 'Puesto'), `#${me.rank || '—'}`],
-  ];
-  values.forEach(([labelText, value]) => {
-    const item = node('div');
-    item.append(node('span', '', labelText), node('strong', '', value));
-    stats.appendChild(item);
+function panelHeading(title) {
+  const heading = node('header', 'fj-arena-panel__head');
+  heading.appendChild(node('h2', '', title));
+  return heading;
+}
+
+function trendLine(league, currentId, catalog) {
+  if (!currentId) return `= ${t('forja.arena.league.pending', 'Clasificación pendiente')}`;
+  const previous = league?.previous;
+  const previousId = typeof previous === 'string' ? previous : previous?.id;
+  const previousName = leagueName(previousId, catalog);
+  const rawTrend = String(league?.trend ?? '').toLowerCase();
+  const numericTrend = Number(league?.trend);
+  const wentUp = rawTrend === 'up' || rawTrend === 'ascenso' || numericTrend > 0;
+  const wentDown = rawTrend === 'down' || rawTrend === 'descenso' || numericTrend < 0;
+  if (wentUp && previousId) return `▲ ${t('forja.arena.league.trendUp', 'Subiste desde {league}', { league: previousName })}`;
+  if (wentDown && previousId) return `▼ ${t('forja.arena.league.trendDown', 'Bajaste desde {league}', { league: previousName })}`;
+  if (previousId) return `= ${t('forja.arena.league.trendSame', 'Seguís en {league}', { league: leagueName(currentId, catalog) })}`;
+  return `= ${t('forja.arena.league.firstSeason', 'Primera temporada en {league}', { league: leagueName(currentId, catalog) })}`;
+}
+
+function leaguePanel(privateData, me, catalog) {
+  const league = privateData?.league || me?.league || {};
+  const currentId = league.id || me?.league?.id || '';
+  const panel = node('section', `fj-arena-panel fj-league-panel${currentId ? ` fj-league-panel--${currentId}` : ''}`);
+  panel.appendChild(panelHeading(currentId
+    ? t('forja.arena.league.title', 'Liga de {name}', { name: leagueName(currentId, catalog) })
+    : t('forja.arena.league.titleUnknown', 'Tu liga')));
+  const ladder = node('ol', 'fj-league-ladder');
+  const leagues = [...(catalog?.leaguesById.values() || [])].sort((left, right) => Number(right.min) - Number(left.min));
+  leagues.forEach(({ id }) => {
+    const item = node('li', `fj-league-rank fj-league-rank--${id}${id === currentId ? ' fj-league-rank--current' : ''}`);
+    const shield = node('span', 'fj-league-shield');
+    shield.setAttribute('aria-hidden', 'true');
+    item.append(shield, node('strong', '', leagueName(id, catalog)));
+    if (id === currentId) item.appendChild(node('span', 'fj-league-marker', '◀'));
+    ladder.appendChild(item);
   });
-  panel.appendChild(stats);
+  panel.appendChild(ladder);
+  panel.appendChild(node('strong', 'fj-league-xp', t('forja.arena.league.seasonXp', '{xp} XP de temporada', { xp: Number(league.seasonXp) || 0 })));
+  let nextCopy = t('forja.arena.league.pending', 'Clasificación pendiente');
+  if (league.next) nextCopy = t('forja.arena.league.next', 'Te faltan {xp} XP para {league}', { xp: Number(league.next.xpNeeded) || 0, league: leagueName(league.next.id, catalog) });
+  else if (currentId === 'mithril') nextCopy = t('forja.arena.league.max', '¡Liga máxima!');
+  panel.appendChild(node('p', 'fj-league-next', nextCopy));
+  panel.appendChild(node('p', 'fj-league-trend', trendLine(league, currentId, catalog)));
   return panel;
 }
 
-function missionCard(title, copy, tone, progress = null) {
-  const card = node('article', `fj-mission fj-mission--${tone}`);
-  card.append(node('strong', '', title), node('p', '', copy));
-  if (progress) {
-    const track = node('div', 'fj-mission-track');
-    const fill = node('i');
-    fill.style.width = `${percent(progress.cur, progress.max)}%`;
-    track.appendChild(fill);
-    card.appendChild(track);
+function duelHero(character, initials, rival = false) {
+  const figure = node('div', `fj-duel-hero${rival ? ' fj-duel-hero--rival' : ''}`);
+  const info = characterInfo(character?.id);
+  if (!info) {
+    figure.appendChild(node('span', 'fj-duel-avatar', initials || '—'));
+    return figure;
   }
-  return card;
+  const scale = typeof matchMedia === 'function' && matchMedia('(max-width: 520px)').matches ? 0.8 : 1;
+  const canvas = heroCanvas({ id: info.id, scale, effects: true, runes: false });
+  canvas.setAttribute('aria-label', info.name);
+  figure.appendChild(canvas);
+  return figure;
 }
 
-function missionsPanel(arena) {
-  const missions = arena.missions || {};
-  const panel = node('article', 'fj-game-panel');
-  const head = node('div', 'fj-game-head');
-  head.append(node('h2', '', t('forja.arena.missionsTitle', 'Misiones')), node('span', '', t('forja.arena.activeMissions', 'Activas')));
-  panel.appendChild(head);
-  const list = node('div', 'fj-missions');
-  if (missions.throne) {
-    const defend = missions.throne.id === 'defend-throne';
-    const hasRival = Boolean(missions.throne.targetDisplayName || missions.throne.targetRank);
-    const gap = Number(missions.throne.gap) || 0;
-    let title;
-    if (!hasRival) {
-      title = t('forja.arena.mission.noChallengers', 'Defendé el trono: todavía no hay retadores');
-    } else if (gap === 0) {
-      title = t('forja.arena.mission.tiedThrone', 'Empate en el trono');
-    } else {
-      title = defend
-        ? t('forja.arena.mission.defend', 'Defendé el trono: {name} está a {gap}', { name: missions.throne.targetDisplayName || t('forja.arena.rival', 'tu rival'), gap })
-        : t('forja.arena.mission.reach', 'Alcanzá el trono: {name} está a {gap}', { name: missions.throne.targetDisplayName || t('forja.arena.rival', 'tu rival'), gap });
-    }
-    list.appendChild(missionCard(title, defend ? t('forja.arena.mission.defendCopy', 'Que nadie arrebate el sitial de obsidiana.') : t('forja.arena.mission.reachCopy', 'Cada merge acorta la distancia.'), 'throne'));
+function duelBar(value, segments, tone) {
+  const track = segmentedBar({ current: value, maximum: segments, segments: 1, className: `fj-duel-bar fj-duel-bar--${tone}` });
+  track.style.setProperty('--fj-duel-segments', String(segments));
+  track.style.setProperty('--fj-duel-segment', `${100 / segments}%`);
+  track.firstElementChild.style.width = `${Math.min(100, (value / segments) * 100)}%`;
+  return track;
+}
+
+function duelCountdown(endsAt) {
+  const remaining = countdownParts(endsAt);
+  return remaining
+    ? t('forja.arena.duel.ends', 'Termina en {d}d {h}h', remaining)
+    : t('forja.arena.duel.endsUnknown', 'Final pendiente');
+}
+
+function duelPanel(privateData, me) {
+  const panel = node('section', 'fj-arena-panel fj-duel-panel');
+  panel.appendChild(panelHeading(t('forja.arena.duel.title', 'DUELO DE LA SEMANA')));
+  const duel = privateData?.duel;
+  if (!duel) {
+    panel.appendChild(node('p', 'fj-duel-empty', t('forja.arena.duel.empty', 'Necesitás un rival: invitá a alguien a la Forja')));
+    return panel;
   }
-  if (arena.mvp) {
-    list.appendChild(missionCard(
-      t('forja.arena.mission.mvp', '{name} sumó +{count} hoy', { name: arena.mvp.displayName || t('forja.arena.rival', 'Un rival'), count: arena.mvp.count || 0 }),
-      t('forja.arena.mission.mvpCopy', 'Las minas retumban con cada merge.'),
-      'surge',
-    ));
+  const myScore = Math.max(0, Math.floor(Number(duel.me) || 0));
+  const rivalScore = Math.max(0, Math.floor(Number(duel.rivalScore) || 0));
+  const segments = Math.max(myScore, rivalScore, 5);
+  const stage = node('div', 'fj-duel-stage');
+  const mine = node('div', 'fj-duel-fighter');
+  mine.append(
+    duelHero(privateData.character || me?.character, privateData.initials || me?.initials),
+    node('strong', '', privateData.displayName || me?.displayName || t('forja.arena.you', 'Tú')),
+  );
+  const rival = node('div', 'fj-duel-fighter');
+  rival.append(duelHero(duel.rival?.character, duel.rival?.initials, true), node('strong', '', duel.rival?.displayName || t('forja.arena.rival', 'tu rival')));
+  stage.append(mine, node('span', 'fj-duel-bolt', '⚡'), rival);
+  const score = node('strong', 'fj-duel-score', t('forja.arena.duel.score', 'TÚ {me} vs {rival} RIVAL', { me: myScore, rival: rivalScore }));
+  const bars = node('div', 'fj-duel-bars');
+  bars.append(duelBar(myScore, segments, 'mine'), duelBar(rivalScore, segments, 'rival'));
+  const statusKey = myScore > rivalScore ? 'winning' : myScore < rivalScore ? 'losing' : 'tied';
+  const statusDefaults = { winning: 'Vas ganando', losing: 'Vas perdiendo', tied: 'Empate' };
+  const meta = node('div', 'fj-duel-meta');
+  meta.append(
+    node('strong', `fj-duel-status fj-duel-status--${statusKey}`, t(`forja.arena.duel.${statusKey}`, statusDefaults[statusKey])),
+    node('span', '', duelCountdown(duel.endsAt)),
+    node('span', '', t('forja.arena.duel.reward', 'Premio: +{xp} XP', { xp: Number(duel.rewardXp) || 0 })),
+    node('span', '', t('forja.arena.duel.record', '{wins}G · {losses}P · {ties}E', {
+      wins: Number(duel.history?.wins) || 0,
+      losses: Number(duel.history?.losses) || 0,
+      ties: Number(duel.history?.ties) || 0,
+    })),
+  );
+  panel.append(stage, score, bars, meta);
+  return panel;
+}
+
+function feedIcon(event) {
+  if (event.icon) return event.icon;
+  return { merge: '⚡', level: '🏆', boss: '👹', league: '🛡️', duel: '⚔️' }[event.type] || '🔥';
+}
+
+function feedText(event, catalog) {
+  const name = event.displayName || t('forja.arena.unknownPlayer', 'Jugador');
+  const params = event.params || {};
+  if (event.type === 'fast-merge') return t('forja.feed.fast-merge', '{name} mergeó en {minutes} min', { name, minutes: params.minutes || 0 });
+  if (event.type === 'combo') return t('forja.feed.combo', '{name}: {count} PRs en un día', { name, count: params.count || 0 });
+  if (event.type === 'achievement') return t('forja.feed.achievement', '{name} desbloqueó {achievement} · {tier}', {
+    name, achievement: achievementName(params.achievementId, catalog), tier: tierInfo({ tier: params.tier }).label,
+  });
+  if (event.type === 'mission') return t('forja.feed.mission', '{name} completó «{mission}»', { name, mission: missionTitle(params.missionId, catalog) });
+  if (event.type === 'level-up') return t('forja.feed.level-up', '{name} subió a NV {level}', { name, level: params.level || 1 });
+  if (event.type === 'boss' && params.bossId) return t('forja.feed.boss-defeated', '¡El equipo derrotó al Balrog!');
+  if (event.type === 'boss') return t('forja.feed.boss-half', 'Jefe de la semana: {hits}/{maxHp}', { hits: params.hits || 0, maxHp: params.maxHp || 0 });
+  if (event.type === 'duel-win') return t('forja.feed.duel-win', '{name} ganó el duelo', { name });
+  return t('forja.arena.feed.event', 'Algo se forjó en la arena');
+}
+
+function feedPanel(arena, catalog) {
+  const panel = node('section', 'fj-arena-panel fj-feed-panel');
+  panel.appendChild(panelHeading(t('forja.arena.feed.title', 'EN VIVO')));
+  const events = (arena.feed || []).slice(0, 8);
+  if (!events.length) {
+    panel.appendChild(node('p', 'fj-feed-empty', t('forja.arena.feed.empty', 'La forja está en silencio… por ahora.')));
+    return panel;
   }
-  if (missions.boss) {
-    list.appendChild(missionCard(
-      t('forja.arena.mission.boss', 'Misión de jefe: próximo hito'),
-      t('forja.arena.mission.bossCopy', '{cur}/{max} totales · faltan {remaining}.', { cur: missions.boss.cur || 0, max: missions.boss.max || 0, remaining: missions.boss.remaining || 0 }),
-      'boss', missions.boss,
-    ));
-  }
-  if (!list.children.length) list.appendChild(node('p', 'fj-empty', t('forja.arena.noMissions', 'Las próximas misiones se están templando.')));
+  const list = node('ol', 'fj-live-feed');
+  events.forEach((event) => {
+    const item = node('li', 'fj-feed-event');
+    const icon = node('span', 'fj-feed-icon', feedIcon(event));
+    icon.setAttribute('aria-hidden', 'true');
+    item.append(icon, node('span', 'fj-feed-text', feedText(event, catalog)), node('time', '', relativeTime(event.at)));
+    list.appendChild(item);
+  });
   panel.appendChild(list);
   return panel;
 }
 
-function levelsLegend(currentLevel) {
-  const section = node('section', 'fj-levels');
-  section.appendChild(node('h2', '', t('forja.arena.levelsTitle', 'Jerarquía de Mordor · anillos históricos')));
-  const grid = node('div');
-  const ranges = [[0, 24], [25, 49], [50, 99], [100, 249], [250, 499], [500, 999], [1000, null]];
-  ranges.forEach(([min, max], index) => {
-    const level = { id: `nv${index + 1}`, number: index + 1 };
-    const card = node('article', currentLevel?.id === level.id ? 'fj-level-current' : '');
-    card.append(
-      node('strong', '', `${levelCode(level)}${currentLevel?.id === level.id ? ` · ${t('forja.arena.you', 'Tú')}` : ''}`),
-      node('span', '', levelName(level)),
-      node('small', '', max === null ? `${min}+` : `${min}–${max}`),
-    );
-    grid.appendChild(card);
-  });
-  section.appendChild(grid);
-  return section;
-}
-
-export function renderArena(root, arena, privateData) {
+export function renderArena(root, arena = {}, privateData = {}, ctx = {}) {
   root.textContent = '';
   const panel = node('div', 'fj-arena');
-  const banner = node('header', 'fj-season-banner');
-  const copy = node('div');
-  copy.append(
-    node('span', 'fj-season-eyebrow', t('forja.arena.season', 'Temporada {season} · termina en {days} días', { season: formatSeason(arena.season), days: arena.season?.daysLeft ?? '—' })),
-    node('h1', '', t('forja.arena.title', 'La Forja del Monte del Destino')),
-    node('p', '', t('forja.arena.subtitle', 'Donde cada merge alimenta el fuego de Orodruin.')),
+  const banner = node('header', 'fj-arena-banner');
+  const season = formatSeason(arena.season) || t('forja.arena.seasonUnknown', 'ACTUAL');
+  banner.append(
+    node('h1', '', t('forja.arena.header', 'ARENA · TEMPORADA {month}', { month: String(season).toUpperCase() })),
+    node('p', '', t('forja.arena.seasonInfo', '{season} · termina en {days} días', {
+      season,
+      days: arena.season?.daysLeft ?? '—',
+    })),
   );
-  const rule = node('span', 'fj-season-rule', t('forja.arena.rule', '1 PR mergeado = 1 anillo forjado'));
-  banner.append(copy, rule);
-  panel.append(banner, node('div', 'fj-arena-heading', t('forja.arena.podiumTitle', 'Los tres de la Tierra Oscura')), renderPodium(arena));
-  const below = node('section', 'fj-below-grid');
   const me = (arena.players || []).find((player) => player.isMe);
-  below.append(characterPanel(me, privateData), missionsPanel(arena));
-  panel.append(below, levelsLegend(privateData.level));
+  const top = node('div', 'fj-arena-top');
+  top.append(renderPodium(arena, ctx.catalog), leaguePanel(privateData, me, ctx.catalog));
+  const live = node('div', 'fj-arena-live-grid');
+  live.append(duelPanel(privateData, me), feedPanel(arena, ctx.catalog));
+  panel.append(banner, top, live);
   if (arena.stale) panel.appendChild(node('p', 'fj-panel-stale', staleLabel(arena)));
   panel.appendChild(node('footer', 'fj-footer', t('forja.arena.footer', 'Las brasas cuentan cuando el PR llega a merge.')));
   root.appendChild(panel);

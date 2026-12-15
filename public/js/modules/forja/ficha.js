@@ -1,7 +1,8 @@
 import { helpBtn } from '../../ui/help.js';
 import { t } from '../../ui/i18n.js';
 import { icon } from '../../ui/icons.js';
-import { levelCode, levelName, node, percent, staleLabel } from './view.js';
+import { segmentedBar, tierInfo, xpProgress } from './ui/widgets.js';
+import { levelCode, levelName, node, staleLabel } from './view.js';
 
 const REFRESHING_POLL_BASE_MS = 5_000;
 const REFRESHING_POLL_CAP_MS = 60_000;
@@ -214,36 +215,38 @@ function renderConfigured(el, data, onOpen) {
     node('div', 'fj-character-name', levelName(data.level)),
   );
   const chips = node('div', 'fj-ficha-chips');
-  const unlocked = (data.medals || []).filter((medal) => medal.unlocked).length;
   chips.append(
     node('span', 'fj-chip', t('forja.ficha.rank', 'Corona #{rank}', { rank: data.rank || '—' })),
-    node('span', 'fj-chip', t('forja.ficha.medals', '{unlocked}/{total} trofeos', { unlocked, total: (data.medals || []).length })),
     node('span', 'fj-chip', t('forja.ficha.season', '{count} temporada', { count: data.season?.count ?? data.seasonCount ?? 0 })),
   );
+  if (Array.isArray(data.achievements)) {
+    const held = data.achievements.filter((achievement) => tierInfo(achievement).index >= 0).length;
+    chips.children[0].after(node('span', 'fj-chip', t('forja.ficha.achievements', '{held}/{total} logros', {
+      held, total: data.achievements.length,
+    })));
+  }
   copy.appendChild(chips);
   player.append(emblemWrap, copy);
 
-  const progress = data.level?.nextLevelProgress || { cur: data.total || 0, max: data.total || 1 };
-  const xp = node('div', 'fj-xp-block');
-  const xpLabel = node('div', 'fj-xp-label');
-  xpLabel.append(node('span', '', t('forja.ficha.xp', 'XP')), node('strong', '', `${progress.cur}/${progress.max}`));
-  const track = node('div', 'fj-xp');
-  track.setAttribute('role', 'progressbar');
-  track.setAttribute('aria-valuenow', String(progress.cur));
-  track.setAttribute('aria-valuemax', String(progress.max));
-  const totalFill = percent(progress.cur, progress.max) / 10;
-  for (let index = 0; index < 10; index += 1) {
-    const segment = node('i');
-    segment.style.setProperty('--fj-fill', `${Math.max(0, Math.min(1, totalFill - index)) * 100}%`);
-    track.appendChild(segment);
+  const progress = xpProgress(data);
+  let xp = null;
+  if (progress) {
+    xp = node('div', 'fj-xp-block');
+    const xpLabel = node('div', 'fj-xp-label');
+    xpLabel.append(node('span', '', t('forja.ficha.xp', 'XP')), node('strong', '', progress.label || `${progress.current}/${progress.maximum}`));
+    const track = segmentedBar({
+      current: progress.current, maximum: progress.maximum, segments: 10, className: 'fj-xp', cssFill: true,
+    });
+    xp.append(xpLabel, track);
   }
-  xp.append(xpLabel, track);
 
   const enter = node('button', 'btn fj-enter', t('forja.ficha.enter', 'Entrar a la Forja'));
   enter.type = 'button';
   enter.setAttribute('aria-label', t('forja.ficha.openAria', 'Abrir La Forja'));
   enter.addEventListener('click', onOpen);
-  card.append(player, xp, enter);
+  card.append(player);
+  if (xp) card.appendChild(xp);
+  card.appendChild(enter);
   if (data.stale) card.appendChild(node('div', 'fj-stale', staleLabel(data)));
   el.appendChild(card);
 }

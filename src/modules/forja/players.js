@@ -1,7 +1,7 @@
 import { loadInstance } from '../../core/instance-config.js';
 import { listUsers } from '../../core/users.js';
 import { hostUser, userDataDir } from '../../core/user-space.js';
-import { getGithubProfile } from './store.js';
+import { getGithubProfile, getMeSnapshot } from './store.js';
 
 export const ATTRIBUTED_BOT_AUTHOR = 'app/tolkien-builder';
 export const EXCLUDED_BOT_AUTHORS = ['app/mordor-staffing-updates', 'app/renovate', 'app/dependabot'];
@@ -66,6 +66,7 @@ export function resolvePlayers({ warnDuplicateClaims = true } = {}) {
       || login.toLowerCase() === ATTRIBUTED_BOT_AUTHOR.toLowerCase()) continue;
     const identityName = typeof identity.name === 'string' ? identity.name.trim() : '';
     const profile = getGithubProfile(username);
+    const previousSnapshot = getMeSnapshot(username);
     const profileMatches = profile && profile.login.toLowerCase() === login.toLowerCase();
     const profileName = profileMatches ? profile.name : '';
     const displayName = identityName || profileName || username;
@@ -75,6 +76,7 @@ export function resolvePlayers({ warnDuplicateClaims = true } = {}) {
       displayName,
       initials: initialsFor(displayName, login),
       needsGithubName: needsGithubName(identityName, login, profile),
+      configuredAt: previousSnapshot?.configuredAt || previousSnapshot?.generatedAt || null,
     });
   }
 

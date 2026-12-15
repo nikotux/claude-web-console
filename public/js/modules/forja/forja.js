@@ -1,8 +1,16 @@
 import { helpBtn } from '../../ui/help.js';
 import { t } from '../../ui/i18n.js';
 import { renderArena } from './arena.js';
+import { request } from './api.js';
+import { getCatalog } from './catalog.js';
 import { renderFicha } from './ficha.js';
+import { renderLogros } from './logros.js';
+import { renderMisiones } from './misiones.js';
+import { characterInfo } from './personajes.js';
 import { renderSalon } from './salon.js';
+import {
+  getMotionPref, heroCanvas, motionPaused, onMotionChange, releaseSprites, setMotionPref, systemReducesMotion,
+} from './sprites.js';
 import { node } from './view.js';
 
 const POLL_MS = 60_000;
@@ -11,16 +19,15 @@ const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const mountCleanups = new WeakMap();
 let modalSequence = 0;
 
-async function api(url, options) {
-  const response = await fetch(url, options);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || t('forja.error.request', 'La Forja no respondió.'));
-  return data;
-}
+const TABS = [
+  { id: 'salon', labelKey: 'forja.tabs.salon', labelDefault: 'Mi salón', render: (panel, ctx) => renderSalon(panel, ctx.me, ctx) },
+  { id: 'missions', labelKey: 'forja.tabs.missions', labelDefault: 'Misiones', render: (panel, ctx) => renderMisiones(panel, ctx) },
+  { id: 'achievements', labelKey: 'forja.tabs.achievements', labelDefault: 'Logros', render: (panel, ctx) => renderLogros(panel, ctx) },
+  { id: 'arena', labelKey: 'forja.tabs.arena', labelDefault: 'Arena', render: (panel, ctx) => renderArena(panel, ctx.arena, ctx.me, ctx) },
+];
 
 function readOpen() {
-  try { return localStorage.getItem(OPEN_KEY) === '1'; }
-  catch { return false; }
+  try { return localStorage.getItem(OPEN_KEY) === '1'; } catch { return false; }
 }
 
 function loadingPanel(label) {
@@ -39,6 +46,10 @@ function errorPanel(error, retry) {
   return box;
 }
 
+function catalogErrorPanel(retry) {
+  return errorPanel({ message: t('forja.catalog.error', 'No pudimos cargar los datos de la Forja.') }, retry);
+}
+
 function addModalHelp(modal) {
   const holder = document.createElement('span');
   holder.innerHTML = helpBtn('forja');
@@ -50,308 +61,361 @@ function focusForjaEntry(mountEl) {
   if (entry?.isConnected) entry.focus();
 }
 
+function rememberLevel(me) {
+  const username = String(me.username || me.login || 'me');
+  const current = Math.max(1, Number(me.level?.number) || 1);
+  try {
+    const key = `cwc.forja.lastLevel.${username}`;
+    const stored = localStorage.getItem(key);
+    localStorage.setItem(key, String(current));
+    const previous = Number(stored);
+    return stored !== null && Number.isFinite(previous) && current > previous ? { previous, current } : null;
+  } catch { return null; }
+}
+
+function showLevelUp(card, me, transition) {
+  if (!transition) return;
+  const overlay = node('section', 'fj-level-up');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', t('forja.levelUp.title', '¡Subiste de nivel!'));
+  overlay.append(
+    node('h2', '', t('forja.levelUp.title', '¡SUBISTE DE NIVEL!')),
+    node('p', 'fj-level-up__numbers', t('forja.levelUp.transition', 'NV {from} → {to}', { from: transition.previous, to: transition.current })),
+  );
+  const info = characterInfo(me.character?.id);
+  if (info) {
+    const canvas = heroCanvas({ id: info.id, scale: 2, effects: true, glow: me.character?.tier || 'novato', mode: 'ability' });
+    canvas.setAttribute('aria-label', info.name);
+    overlay.appendChild(canvas);
+    setTimeout(() => canvas.setHeroMode?.('idle'), 3000);
+  }
+  const close = node('button', 'fj-pixel-button fj-level-up__close', t('forja.levelUp.close', '¡Genial!'));
+  close.type = 'button';
+  close.addEventListener('click', () => overlay.remove());
+  overlay.appendChild(close);
+  card.appendChild(overlay);
+  close.focus();
+}
+
+function createModalState(me, ctx) {
+  const state = { me, sourceMe: me, appCtx: ctx, arena: null, arenaPromise: request('/api/forja/arena'), arenaVersion: 0, active: 'salon', renderVersion: 0 };
+  state.arenaPromise.catch(() => {});
+  void getCatalog().catch(() => {});
+  return state;
+}
+
+async function chooseCharacter(state, id) {
+  const result = await request('/api/forja/character', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  });
+  state.me = { ...state.me, character: result.character };
+  state.sourceMe.character = result.character;
+  state.arena = null;
+  state.arenaPromise = null;
+  state.arenaVersion += 1;
+  return result.character;
+}
+
+function loadArena(state) {
+  if (state.arena) return Promise.resolve(state.arena);
+  if (!state.arenaPromise) state.arenaPromise = request('/api/forja/arena');
+  const pending = state.arenaPromise;
+  const version = state.arenaVersion;
+  return pending.then((data) => {
+    if (version !== state.arenaVersion) return null;
+    state.arena = data;
+    return data;
+  }).catch((error) => {
+    if (pending === state.arenaPromise) state.arenaPromise = null;
+    throw error;
+  });
+}
+
+function buildTabs(modalId) {
+  const list = node('div', 'fj-tabs');
+  list.setAttribute('role', 'tablist');
+  const panel = node('div', 'fj-tab-panel');
+  panel.id = `fj-tab-panel-${modalId}`;
+  panel.setAttribute('role', 'tabpanel');
+  const buttons = new Map(TABS.map((tab, index) => {
+    const button = node('button', `fj-tab${index === 0 ? ' fj-tab--active' : ''}`, t(tab.labelKey, tab.labelDefault));
+    button.type = 'button';
+    button.id = `fj-tab-${tab.id}-${modalId}`;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', panel.id);
+    button.setAttribute('aria-selected', String(index === 0));
+    button.tabIndex = index === 0 ? 0 : -1;
+    list.appendChild(button);
+    return [tab.id, button];
+  }));
+  panel.setAttribute('aria-labelledby', buttons.get('salon').id);
+  return { list, panel, buttons };
+}
+
+function setActiveTab(ui, id) {
+  ui.buttons.forEach((button, tabId) => {
+    const active = tabId === id;
+    button.classList.toggle('fj-tab--active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  ui.panel.setAttribute('aria-labelledby', ui.buttons.get(id).id);
+}
+
+async function renderTab(state, ui, id, selectedAchievementId, activate) {
+  const version = ++state.renderVersion;
+  state.active = id;
+  setActiveTab(ui, id);
+  ui.panel.textContent = '';
+  ui.panel.appendChild(loadingPanel(id === 'arena' ? t('forja.arena.loading', 'Abriendo la arena…') : t('forja.loading', 'Calentando la fragua…')));
+  let catalog;
+  try {
+    catalog = await getCatalog();
+  } catch {
+    if (version !== state.renderVersion) return;
+    ui.panel.textContent = '';
+    ui.panel.appendChild(catalogErrorPanel(() => activate(id, selectedAchievementId)));
+    return;
+  }
+  try {
+    const arena = id === 'arena' ? await loadArena(state) : state.arena;
+    if (version !== state.renderVersion || !arena && id === 'arena') return;
+    const tab = TABS.find((item) => item.id === id);
+    tab.render(ui.panel, {
+      ...state.appCtx, me: state.me, arena, catalog, selectedAchievementId,
+      onChooseCharacter: (heroId) => chooseCharacter(state, heroId),
+      onSwitchTab: activate,
+      onShowcaseChange: (showcase) => {
+        state.me = { ...state.me, showcase };
+        state.sourceMe.showcase = showcase;
+      },
+    });
+  } catch (error) {
+    if (version !== state.renderVersion) return;
+    ui.panel.textContent = '';
+    ui.panel.appendChild(errorPanel(error, () => activate(id, selectedAchievementId)));
+  }
+}
+
+function motionToggle() {
+  const button = node('button', 'fj-motion-toggle');
+  button.type = 'button';
+  const refresh = () => {
+    const paused = motionPaused();
+    const bySystem = paused && getMotionPref() === 'auto' && systemReducesMotion();
+    button.classList.toggle('fj-motion-toggle--paused', paused);
+    button.classList.toggle('fj-motion-toggle--hint', bySystem);
+    button.textContent = paused ? t('forja.motion.play', '▶ Animar héroes') : t('forja.motion.pause', '⏸ Pausar héroes');
+    button.title = paused
+      ? t(bySystem ? 'forja.motion.systemHint' : 'forja.motion.pausedHint', bySystem ? 'Tu sistema tiene las animaciones reducidas. Tocá para verlos moverse igual.' : 'Los héroes están en pausa.')
+      : t('forja.motion.pauseHint', 'Congela los héroes para ahorrar recursos.');
+  };
+  button.addEventListener('click', () => setMotionPref(motionPaused() ? 'on' : 'off'));
+  refresh();
+  return { button, unsubscribe: onMotionChange(refresh) };
+}
+
+function loginButton(me, modal, onChangeLogin) {
+  const button = node('button', 'fj-login-chip');
+  button.type = 'button';
+  button.setAttribute('aria-label', t('forja.modal.changeLoginAria', 'Cambiar el usuario de GitHub actual, @{login}', { login: me.login }));
+  button.append(node('span', 'fj-login-chip__login', `@${me.login}`), node('span', 'fj-login-chip__action', t('forja.modal.changeLogin', 'Cambiar usuario de GitHub')));
+  button.addEventListener('click', () => { modal.close(); onChangeLogin(); });
+  return button;
+}
+
+function bindTabs(state, ui, activate) {
+  ui.buttons.forEach((button, id) => button.addEventListener('click', () => activate(id)));
+  ui.list.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = TABS.findIndex(({ id }) => ui.buttons.get(id) === document.activeElement);
+    const delta = event.key === 'ArrowLeft' ? -1 : 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : (current + delta + TABS.length) % TABS.length;
+    activate(TABS[next].id);
+    ui.buttons.get(TABS[next].id).focus();
+  });
+}
+
 function openForgeModal(ctx, me, mountEl, onChangeLogin) {
-  let currentMe = me;
-  let arena = null;
-  let arenaPromise = api('/api/forja/arena');
-  arenaPromise.catch(() => {});
-  let arenaVersion = 0;
+  const state = createModalState(me, ctx);
   const opener = document.activeElement;
-  const modal = ctx.dialog.openModal({
-    title: t('forja.modal.title', 'La Forja'),
-    width: 'min(1180px, 96vw)',
+  let unsubscribeMotion = () => {};
+  let modal;
+  modal = ctx.dialog.openModal({
+    title: t('forja.modal.title', 'La Forja'), width: 'min(1180px, 96vw)',
     onClose: () => {
-      const focusTarget = opener?.isConnected ? opener : mountEl.querySelector('[data-ref="forja-cta"]');
-      focusTarget?.focus();
+      unsubscribeMotion();
+      releaseSprites(modal.card);
+      (opener?.isConnected ? opener : mountEl.querySelector('[data-ref="forja-cta"]'))?.focus();
     },
   });
   modal.card.classList.add('fj-modal');
   addModalHelp(modal);
-
+  const ui = buildTabs(++modalSequence);
+  const motion = motionToggle();
+  unsubscribeMotion = motion.unsubscribe;
   const toolbar = node('div', 'fj-modal-toolbar');
-  const tabs = node('div', 'fj-tabs');
-  tabs.setAttribute('role', 'tablist');
-  const salonButton = node('button', 'fj-tab fj-tab--active', t('forja.tabs.salon', 'Mi salón'));
-  const arenaButton = node('button', 'fj-tab', t('forja.tabs.arena', 'Arena'));
-  salonButton.type = 'button';
-  arenaButton.type = 'button';
-  salonButton.setAttribute('role', 'tab');
-  arenaButton.setAttribute('role', 'tab');
-  const modalId = ++modalSequence;
-  salonButton.id = `fj-tab-salon-${modalId}`;
-  arenaButton.id = `fj-tab-arena-${modalId}`;
-  salonButton.setAttribute('aria-controls', `fj-tab-panel-${modalId}`);
-  arenaButton.setAttribute('aria-controls', `fj-tab-panel-${modalId}`);
-  salonButton.setAttribute('aria-selected', 'true');
-  arenaButton.setAttribute('aria-selected', 'false');
-  salonButton.tabIndex = 0;
-  arenaButton.tabIndex = -1;
-  const panel = node('div', 'fj-tab-panel');
-  panel.id = `fj-tab-panel-${modalId}`;
-  panel.setAttribute('role', 'tabpanel');
-  panel.setAttribute('aria-labelledby', salonButton.id);
-  const changeLogin = node('button', 'fj-login-chip');
-  changeLogin.type = 'button';
-  changeLogin.setAttribute('aria-label', t('forja.modal.changeLoginAria', 'Cambiar el usuario de GitHub actual, @{login}', { login: me.login }));
-  changeLogin.append(
-    node('span', 'fj-login-chip__login', `@${me.login}`),
-    node('span', 'fj-login-chip__action', t('forja.modal.changeLogin', 'Cambiar usuario de GitHub')),
-  );
-  changeLogin.addEventListener('click', () => {
-    modal.close();
-    onChangeLogin();
-  });
-  tabs.append(salonButton, arenaButton);
-  toolbar.append(tabs, changeLogin);
-  modal.body.append(toolbar, panel);
-
-  const chooseCharacter = async (id) => {
-    const result = await api('/api/forja/character', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    });
-    currentMe = { ...currentMe, character: result.character };
-    me.character = result.character;
-    arena = null;
-    arenaPromise = null;
-    arenaVersion += 1;
-    return result.character;
-  };
-
-  const activate = (name) => {
-    const isSalon = name === 'salon';
-    salonButton.classList.toggle('fj-tab--active', isSalon);
-    arenaButton.classList.toggle('fj-tab--active', !isSalon);
-    salonButton.setAttribute('aria-selected', String(isSalon));
-    arenaButton.setAttribute('aria-selected', String(!isSalon));
-    salonButton.tabIndex = isSalon ? 0 : -1;
-    arenaButton.tabIndex = isSalon ? -1 : 0;
-    panel.setAttribute('aria-labelledby', isSalon ? salonButton.id : arenaButton.id);
-    if (isSalon) {
-      renderSalon(panel, currentMe, { ...ctx, onChooseCharacter: chooseCharacter });
-      return;
-    }
-    if (arena) {
-      renderArena(panel, arena, currentMe, ctx);
-      return;
-    }
-    panel.textContent = '';
-    panel.appendChild(loadingPanel(t('forja.arena.loading', 'Abriendo la arena…')));
-    const requestVersion = arenaVersion;
-    if (!arenaPromise) arenaPromise = api('/api/forja/arena');
-    const pendingArena = arenaPromise;
-    pendingArena.then((data) => {
-      if (requestVersion !== arenaVersion) return;
-      arena = data;
-      if (arenaButton.getAttribute('aria-selected') === 'true') renderArena(panel, arena, currentMe, ctx);
-    }).catch((error) => {
-      if (pendingArena === arenaPromise) arenaPromise = null;
-      if (requestVersion !== arenaVersion) return;
-      if (arenaButton.getAttribute('aria-selected') !== 'true') return;
-      panel.textContent = '';
-      panel.appendChild(errorPanel(error, () => activate('arena')));
-    });
-  };
-
-  salonButton.addEventListener('click', () => activate('salon'));
-  arenaButton.addEventListener('click', () => activate('arena'));
-  tabs.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const tabButtons = [salonButton, arenaButton];
-    const current = tabButtons.indexOf(document.activeElement);
-    let next = current;
-    if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = tabButtons.length - 1;
-    else if (event.key === 'ArrowLeft') next = (current - 1 + tabButtons.length) % tabButtons.length;
-    else next = (current + 1) % tabButtons.length;
-    const target = tabButtons[next];
-    activate(target === salonButton ? 'salon' : 'arena');
-    target.focus();
-  });
+  toolbar.append(ui.list, motion.button, loginButton(me, modal, onChangeLogin));
+  modal.body.append(toolbar, ui.panel);
+  const activate = (id, selectedId = null) => void renderTab(state, ui, id, selectedId, activate);
+  bindTabs(state, ui, activate);
   activate('salon');
-  salonButton.focus();
+  const levelUp = rememberLevel(me);
+  showLevelUp(modal.card, me, levelUp);
+  if (!levelUp) ui.buttons.get('salon').focus();
 }
 
-async function openConfiguration(ctx, onSaved, { mode, mountEl } = {}) {
-  const isChange = mode === 'change';
-  const opener = document.activeElement;
-  const title = isChange
-    ? t('forja.configure.changeTitle', 'Cambiá tu usuario de GitHub')
-    : t('forja.configure.modalTitle', 'Forjá tu ficha');
-  const explanation = isChange
-    ? t('forja.configure.changeExplanation', 'Corregí tu @usuario de GitHub. Tu ficha se vuelve a forjar con la nueva cuenta; los anillos de la cuenta anterior dejan de contarse.')
-    : t('forja.configure.explanation', 'Escribí tu login de GitHub. Conservaremos el resto de tu identidad tal como está.');
-  const saveLabel = isChange
-    ? t('forja.configure.changeSave', 'Guardar y re-forjar')
-    : t('forja.configure.save', 'Guardar y forjar');
-  const modal = ctx.dialog.openModal({
-    title,
-    width: 440,
-    onClose: () => {
-      if (opener?.isConnected) opener.focus();
-      else focusForjaEntry(mountEl);
-    },
-  });
-  modal.card.classList.add('fj-config-modal');
-  modal.body.appendChild(loadingPanel(t('forja.configure.loading', 'Leyendo tu identidad…')));
-  let identity;
-  try {
-    const data = await api('/api/projects/me/identity');
-    identity = data.identity || {};
-  } catch (error) {
-    modal.body.textContent = '';
-    modal.body.appendChild(errorPanel(error, () => { modal.close(); void openConfiguration(ctx, onSaved, { mode, mountEl }); }));
-    return;
-  }
+function configurationCopy(isChange) {
+  return {
+    title: isChange ? t('forja.configure.changeTitle', 'Cambiá tu usuario de GitHub') : t('forja.configure.modalTitle', 'Forjá tu ficha'),
+    explanation: isChange
+      ? t('forja.configure.changeExplanation', 'Corregí tu @usuario de GitHub. Tu ficha se vuelve a forjar con la nueva cuenta; los anillos de la cuenta anterior dejan de contarse.')
+      : t('forja.configure.explanation', 'Escribí tu login de GitHub. Conservaremos el resto de tu identidad tal como está.'),
+    save: isChange ? t('forja.configure.changeSave', 'Guardar y re-forjar') : t('forja.configure.save', 'Guardar y forjar'),
+  };
+}
 
-  modal.body.textContent = '';
+function configurationForm(identity, copy) {
   const form = node('form', 'fj-config-form');
-  form.appendChild(node('p', 'dlg-msg', explanation));
+  form.appendChild(node('p', 'dlg-msg', copy.explanation));
   const label = node('label', 'fj-config-label');
   label.appendChild(node('span', '', t('forja.configure.githubLabel', 'Login de GitHub')));
   const input = node('input', 'dlg-input');
-  input.type = 'text';
-  input.name = 'github';
-  input.required = true;
-  input.autocomplete = 'off';
-  input.autocapitalize = 'off';
-  input.spellcheck = false;
-  input.placeholder = t('forja.configure.githubPlaceholder', 'tu-usuario');
-  input.value = identity.github || '';
+  Object.assign(input, { type: 'text', name: 'github', required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder: t('forja.configure.githubPlaceholder', 'tu-usuario'), value: identity.github || '' });
   label.appendChild(input);
   const feedback = node('p', 'fj-config-feedback');
   feedback.hidden = true;
   const actions = node('div', 'dlg-actions');
   const cancel = node('button', 'btn-ghost', t('forja.configure.cancel', 'Cancelar'));
   cancel.type = 'button';
-  const save = node('button', 'btn', saveLabel);
+  const save = node('button', 'btn', copy.save);
   save.type = 'submit';
   actions.append(cancel, save);
   form.append(label, feedback, actions);
-  modal.body.appendChild(form);
-  cancel.addEventListener('click', modal.close);
-  form.addEventListener('submit', async (event) => {
+  return { form, input, feedback, cancel, save };
+}
+
+function setSaving(form, saving, message = '') {
+  form.input.disabled = saving;
+  form.save.disabled = saving;
+  form.cancel.disabled = saving;
+  form.feedback.hidden = !message;
+  form.feedback.textContent = message;
+}
+
+async function saveConfiguration(github) {
+  const validation = await request('/api/forja/validate-login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: github }),
+  });
+  if (!validation.exists || !validation.canonicalLogin) throw new Error(t('forja.configure.notFound', 'No encontramos ese @usuario en GitHub. Revisalo e intentá de nuevo.'));
+  const fresh = await request('/api/projects/me/identity');
+  await request('/api/projects/me/identity', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identity: { ...(fresh.identity || {}), github: validation.canonicalLogin } }),
+  });
+  await request('/api/forja/refresh', { method: 'POST' });
+}
+
+function bindConfiguration(form, modal, identity, isChange, onSaved, mountEl) {
+  form.cancel.addEventListener('click', modal.close);
+  form.form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const github = input.value.trim();
-    feedback.classList.remove('fj-config-feedback--error');
+    const github = form.input.value.trim();
+    form.feedback.classList.remove('fj-config-feedback--error');
     if (!GITHUB_LOGIN_RE.test(github)) {
-      feedback.textContent = t('forja.configure.invalidFormat', 'Es tu @usuario de GitHub, no tu nombre. Ej: rarboledaAtMordor');
-      feedback.classList.add('fj-config-feedback--error');
-      feedback.hidden = false;
-      input.focus();
+      setSaving(form, false, t('forja.configure.invalidFormat', 'Es tu @usuario de GitHub, no tu nombre. Ej: rarboledaAtMordor'));
+      form.feedback.classList.add('fj-config-feedback--error');
+      form.input.focus();
       return;
     }
-    if (isChange && github.toLowerCase() === String(identity.github || '').toLowerCase()) {
-      modal.close();
-      return;
-    }
-    input.disabled = true;
-    save.disabled = true;
-    cancel.disabled = true;
-    feedback.textContent = t('forja.configure.saving', 'Guardando identidad y encendiendo la fragua…');
-    feedback.hidden = false;
+    if (isChange && github.toLowerCase() === String(identity.github || '').toLowerCase()) return modal.close();
+    setSaving(form, true, t('forja.configure.saving', 'Guardando identidad y encendiendo la fragua…'));
     try {
-      const validation = await api('/api/forja/validate-login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: github }),
-      });
-      if (!validation.exists || !validation.canonicalLogin) {
-        throw new Error(t('forja.configure.notFound', 'No encontramos ese @usuario en GitHub. Revisalo e intentá de nuevo.'));
-      }
-      const freshData = await api('/api/projects/me/identity');
-      const nextIdentity = { ...(freshData.identity || {}), github: validation.canonicalLogin };
-      await api('/api/projects/me/identity', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: nextIdentity }),
-      });
-      await api('/api/forja/refresh', { method: 'POST' });
+      await saveConfiguration(github);
       modal.close();
       await onSaved();
       focusForjaEntry(mountEl);
     } catch (error) {
-      feedback.textContent = error?.message || t('forja.configure.saveError', 'No pudimos forjar tu ficha.');
-      feedback.classList.add('fj-config-feedback--error');
-      input.disabled = false;
-      save.disabled = false;
-      cancel.disabled = false;
+      setSaving(form, false, error?.message || t('forja.configure.saveError', 'No pudimos forjar tu ficha.'));
+      form.feedback.classList.add('fj-config-feedback--error');
     }
   });
-  input.focus();
-  input.select();
 }
 
-export default {
-  name: 'forja',
+async function openConfiguration(ctx, onSaved, { mode, mountEl } = {}) {
+  const isChange = mode === 'change';
+  const copy = configurationCopy(isChange);
+  const opener = document.activeElement;
+  const modal = ctx.dialog.openModal({
+    title: copy.title, width: 440,
+    onClose: () => (opener?.isConnected ? opener.focus() : focusForjaEntry(mountEl)),
+  });
+  modal.card.classList.add('fj-config-modal');
+  modal.body.appendChild(loadingPanel(t('forja.configure.loading', 'Leyendo tu identidad…')));
+  let identity;
+  try { identity = (await request('/api/projects/me/identity')).identity || {}; }
+  catch (error) {
+    modal.body.textContent = '';
+    modal.body.appendChild(errorPanel(error, () => { modal.close(); void openConfiguration(ctx, onSaved, { mode, mountEl }); }));
+    return;
+  }
+  modal.body.textContent = '';
+  const form = configurationForm(identity, copy);
+  modal.body.appendChild(form.form);
+  bindConfiguration(form, modal, identity, isChange, onSaved, mountEl);
+  form.input.focus();
+  form.input.select();
+}
 
-  mount(el, ctx) {
-    mountCleanups.get(el)?.();
-    const state = {
-      loading: true,
-      data: null,
-      error: null,
-      open: readOpen(),
-    };
-    let lastLoadedAt = 0;
-    let inFlight = null;
-    let active = true;
-
-    const openModal = () => {
-      if (!state.data?.configured) return;
-      openForgeModal(ctx, state.data, el, () => {
-        void openConfiguration(ctx, () => load(), { mode: 'change', mountEl: el });
-      });
-    };
-    const render = () => {
-      if (!active) return;
-      renderFicha(el, state, {
-        onOpen: openModal,
-        onConfigure: () => { void openConfiguration(ctx, () => load(), { mountEl: el }); },
-        onRetry: () => { void load(); },
-        onToggle: (open) => {
-          state.open = open;
-          try { localStorage.setItem(OPEN_KEY, open ? '1' : '0'); } catch { /* localStorage puede estar bloqueado. */ }
-          render();
-        },
-      });
-      el.querySelector('.fj-enter')?.setAttribute('data-ref', 'forja-cta');
-    };
-    const load = ({ silent = false } = {}) => {
-      if (inFlight) return inFlight;
-      if (!silent) {
-        state.loading = !state.data;
-        state.error = null;
+function mountForja(el, ctx) {
+  mountCleanups.get(el)?.();
+  const state = { loading: true, data: null, error: null, open: readOpen() };
+  let lastLoadedAt = 0;
+  let inFlight = null;
+  let active = true;
+  const load = ({ silent = false } = {}) => {
+    if (inFlight) return inFlight;
+    if (!silent) { state.loading = !state.data; state.error = null; render(); }
+    inFlight = request('/api/forja/me').then((data) => {
+      Object.assign(state, { data, error: null, loading: false });
+      lastLoadedAt = Date.now();
+      render();
+      return data;
+    }).catch((error) => {
+      state.loading = false;
+      if (!state.data) state.error = error;
+      render();
+      return null;
+    }).finally(() => { inFlight = null; });
+    return inFlight;
+  };
+  const render = () => {
+    if (!active) return;
+    const openModal = () => state.data?.configured && openForgeModal(ctx, state.data, el, () => void openConfiguration(ctx, () => load(), { mode: 'change', mountEl: el }));
+    renderFicha(el, state, {
+      onOpen: openModal,
+      onConfigure: () => void openConfiguration(ctx, () => load(), { mountEl: el }),
+      onRetry: () => void load(),
+      onToggle: (open) => {
+        state.open = open;
+        try { localStorage.setItem(OPEN_KEY, open ? '1' : '0'); } catch { /* Puede estar bloqueado. */ }
         render();
-      }
-      inFlight = api('/api/forja/me')
-        .then((data) => {
-          state.data = data;
-          state.error = null;
-          state.loading = false;
-          lastLoadedAt = Date.now();
-          render();
-          return data;
-        })
-        .catch((error) => {
-          state.loading = false;
-          if (!state.data) state.error = error;
-          render();
-          return null;
-        })
-        .finally(() => { inFlight = null; });
-      return inFlight;
-    };
-
-    render();
-    void load();
-    const interval = setInterval(() => { if (!document.hidden) void load({ silent: true }); }, POLL_MS);
-    const onVisibilityChange = () => {
-      if (!document.hidden && Date.now() - lastLoadedAt >= POLL_MS) void load({ silent: true });
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    mountCleanups.set(el, () => {
-      active = false;
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      },
     });
-  },
-};
+    el.querySelector('.fj-enter')?.setAttribute('data-ref', 'forja-cta');
+  };
+  render();
+  void load();
+  const interval = setInterval(() => { if (!document.hidden) void load({ silent: true }); }, POLL_MS);
+  const onVisibilityChange = () => { if (!document.hidden && Date.now() - lastLoadedAt >= POLL_MS) void load({ silent: true }); };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  mountCleanups.set(el, () => {
+    active = false;
+    clearInterval(interval);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  });
+}
+
+export default { name: 'forja', mount: mountForja };

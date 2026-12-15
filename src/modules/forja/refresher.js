@@ -1,15 +1,14 @@
 import {
   getLatestMergedActivity, githubUserExists, listMergedPrsByAuthor,
 } from '../comms/pr-read-shared.js';
-import {
-  computeForja, normalizePr,
-} from './compute.js';
+import { computeForja } from './compute.js';
+import { normalizePr } from './ledger.js';
 import {
   ATTRIBUTED_BOT_AUTHOR, playerForBranch, playerForUsername, resolvePlayers,
 } from './players.js';
 import {
-  getBotPrs, getMeSnapshot, loadFromDisk, saveArenaSnapshot, saveBotPrs,
-  saveGithubProfile, saveMeSnapshot, snapshotAgeMs,
+  getBotPrs, getDuelResults, getMeSnapshot, loadFromDisk, saveArenaSnapshot, saveBotPrs,
+  saveDuelResults, saveGithubProfile, saveMeSnapshot, snapshotAgeMs,
 } from './store.js';
 
 const REFRESH_MS = Number(process.env.FORJA_REFRESH_MS) || 3 * 60 * 1000;
@@ -193,7 +192,8 @@ async function runCycle({ onlyOwner = null } = {}) {
   const target = onlyOwner ? playerForUsername(onlyOwner, players) : null;
   if (onlyOwner && !target) return null;
   if (!players.length) {
-    const computed = computeForja([], new Map());
+    const computed = computeForja([], new Map(), { duelResults: getDuelResults() });
+    saveDuelResults(computed.duelResults);
     saveArenaSnapshot(computed.arena);
     return computed;
   }
@@ -285,8 +285,9 @@ async function runCycle({ onlyOwner = null } = {}) {
 
   const computed = computeForja(players, prsByUsername, {
     staleByUsername, errorByUsername, fetchedAtByUsername, dataAsOfByUsername,
-    lastAttemptAtByUsername,
+    lastAttemptAtByUsername, duelResults: getDuelResults(),
   });
+  saveDuelResults(computed.duelResults);
   for (const player of players) {
     const snapshot = computed.snapshots.get(player.username);
     const previousLogin = directByOwner.has(player.username) ? null : getMeSnapshot(player.username)?.login;

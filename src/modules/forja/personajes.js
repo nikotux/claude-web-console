@@ -23,8 +23,8 @@ export function isCharacterId(id) {
 export function tierForLevel(levelNumber) {
   const level = Number(levelNumber);
   if (!Number.isFinite(level) || level < 1) return 'novato';
-  if (level >= 5) return 'leyenda';
-  if (level >= 3) return 'veterano';
+  if (level >= 20) return 'leyenda';
+  if (level >= 10) return 'veterano';
   return 'novato';
 }
 

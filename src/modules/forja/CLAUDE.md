@@ -1,67 +1,89 @@
 <!-- cwc:ficha-modulo -->
 # src/modules/forja — ficha del proyecto
 
-> Ficha de contexto de esta carpeta. Claude Code la carga automáticamente al leer archivos del módulo. Las reglas duras y convenciones globales viven en el `CLAUDE.md` raíz.
+> La fuente global de reglas es el `CLAUDE.md` raíz. Esta ficha describe el contrato local.
 
 ## Qué es
 
-La Forja convierte los PRs mergeados de Tolkien en progresión personal, medallas, crónica de hitos y una arena mensual. Es determinística y no usa IA. Participar es opt-in: un usuario solo aparece cuando su `instance.json` propio declara un `identity.github` válido. El formato aceptado es `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`; las configs legacy inválidas se ignoran y vuelven a mostrar el CTA de corrección, sin tumbar el refresher. Si dos o más usuarios reclaman el mismo login sin distinguir mayúsculas, ninguno participa y el ciclo deja un warning con los usuarios en conflicto. Cabina no tiene La Forja; los patrocinados (`sponsored` o `awaiting-sponsor`) no participan.
+La Forja convierte PRs mergeados de Tolkien en XP, niveles, misiones, logros, ligas, duelos, Balrog y una arena mensual. Es determinística y no usa IA. Participar es opt-in mediante un `identity.github` válido. Los logins duplicados sin distinguir mayúsculas quedan excluidos; Cabina y perfiles patrocinados no participan.
 
-## Archivos
+## Archivos y flujo
 
-- `compute.js`: funciones puras de normalización, zona `America/Bogota`, niveles, impacto, rachas hábiles, medallas, crónica, temporada y arena.
-- `personajes.js`: catálogo ordenado, asignación determinística por posición en el roster (alternando facciones, con fallback al hash por username) y tier visual por nivel.
-- `players.js`: resuelve usuarios de consola + host y su identidad GitHub; atribuye ramas del bot por prefijo.
-- `store.js`: snapshots atómicos privados y públicos, con rutas resueltas por operación.
-- `refresher.js`: carga disco, serializa en una sola cola los ciclos de arranque, periódicos y manuales, y conserva historial incremental.
-- `index.js`: endpoints HTTP y reglas de ownership.
+- `compute.js`: orquestador puro; `computeForja` conecta los módulos siguientes.
+- `time.js`: día/semana/mes e instantes de inicio/cierre por zona, días hábiles y caché temporal por corrida.
+- `ledger.js`: ordena una vez cada historial y produce registros etiquetados, XP de PR y agregados diarios/semanales/mensuales.
+- `catalog.js`: catálogo estático sin texto localizado: niveles, logros, misiones, ligas, tiers, recompensas y época.
+- `xp.js`, `missions.js`, `boss.js`, `achievements.js`, `leagues.js`, `duels.js`, `feed.js`: reglas enfocadas que consumen el ledger.
+- `snapshots.js`: formas privadas y públicas; `decorate.js`: personajes, rivales, hitters y feed decorados una sola vez por request.
+- `personajes.js`: catálogo y asignación determinística por roster; `players.js`: opt-in, identidades y atribución de ramas del bot.
+- `store.js`: snapshots y duelos cerrados atómicos, más cachés de elección de personaje/vitrina invalidados al escribir.
+- `refresher.js`: cola única para ciclos iniciales, periódicos y manuales; conserva el último snapshot bueno ante fallos.
+- `index.js`: ownership y endpoints HTTP.
 
-## Frontend
+No introducir dependencias circulares: datos estáticos → tiempo/ledger → reglas → snapshots → `compute.js`. Disco/red solo viven fuera de esa cadena pura.
 
-La superficie vive en `public/js/modules/forja/`: `forja.js` orquesta polling cada 60 s (pausado con la pestaña oculta), validación de opt-in y modal; `ficha.js`, `salon.js` y `arena.js` renderizan las tres vistas solo con nodos DOM para datos del servidor; `view.js` concentra traducciones por id y formatos; `help.js` documenta la superficie. Se monta al final del flujo principal del sidebar, inmediatamente debajo de Laboratorio, mediante `[data-module="forja"]`. Nace plegada y persiste el estado en `cwc.forja.open`, igual que Laboratorio. Plegada muestra martillo/yunque o candado+invitación si falta ficha; el movimiento queda anulado por `prefers-reduced-motion`. Desplegada conserva la ficha/CTA y abre un modal ancho con «Mi salón» privado y «Arena» pública. La cabecera de ese modal muestra el login actual: su acción «Cambiar usuario de GitHub» reabre la configuración en modo corrección, re-forja la ficha y recarga el estado del sidebar; enviar el mismo login ignorando mayúsculas solo cierra el diálogo.
+## Cliente
 
-Los estilos están prefijados `.fj-` en `public/css/style.css`; la paleta semántica `--forja-*` vive en `tokens.css`, el emblema aprobado es `public/img/forja/yunque.svg`, la escena amplia es `forja.svg` y los assets compactos son `yunque-mini.svg`/`candado.svg`. Las ilustraciones `public/img/forja/*.svg` son una excepción explícita a los tokens: son assets de arte cargados con `<img>` y no pueden leer variables CSS, igual que `public/img/mordor-*.png`; los colores de UI siguen saliendo únicamente de `--forja-*`. Todo texto fijo usa `t('forja.…', fallbackEs)`, con inglés en `public/i18n/en/forja.json`; nivel y medalla se traducen por sus ids estables. El opt-in valida formato en cliente, consulta `POST /api/forja/validate-login`, relee `GET /api/projects/me/identity`, preserva los cuatro campos y cambia solo `identity.github` por el `canonicalLogin`, antes de pedir `POST /api/forja/refresh`.
+La superficie vive en `public/js/modules/forja/`. `forja.js` monta el sidebar, abre el modal y construye las cuatro pestañas desde un registro declarativo; `ficha.js`, `salon.js`, `misiones.js`, `logros.js` y `arena.js` renderizan cada vista. `ui/dom.js`, `ui/widgets.js` y `ui/format.js` concentran nodos, barras/badges/tiers/XP y formatos; `api.js` es el único wrapper HTTP; `catalog.js` memoiza `GET /api/forja/catalog` por sesión de página y contiene la única tabla cliente de héroes. `personajes.js` adapta esa tabla y `sprites.js` dibuja los canvas, pausa el reloj con la pestaña oculta y conserva la preferencia de movimiento en memoria.
 
-El login se cambia desde el modal, no editando `instance.json` a mano. `loadInstance` mantiene una caché en memoria en `src/core/instance-config.js`: una edición directa en disco no se refleja sin reiniciar, mientras que `POST /api/projects/me/identity` pasa por `saveInstance`, actualiza esa caché y permite re-forjar de inmediato.
+Los estilos `.fj-*` y las fuentes pixel viven exclusivamente en `public/css/forja.css`, cargado después de `style.css`. Todo texto de logros, hitos, misiones, niveles, ligas, temporada y feed se resuelve por id/tipo o claves numéricas; esos textos no viajan en los payloads.
 
-## Endpoints
+Claves de `localStorage`: `cwc.forja.motion`; `cwc.forja.lastLevel.<user>`; `cwc.forja.seenTiers.<user>`; y `cwc.forja.bossSeen`, que guarda `{weekKey,hits}`. La clave semanal anterior `cwc.forja.bossSeen.<week>` se elimina al leerla.
+
+## Contratos HTTP
 
 | Método | Ruta | Contrato |
 |---|---|---|
-| GET | `/api/forja/me` | Snapshot privado del principal sin `prs`, más `character:{id,tier,faction,chosen}` y el catálogo `characters:[{id,faction}]`; el historial completo queda solo en `me.json` para el refresher. Sin snapshot, el personaje usa tier `novato`; la respuesta temprana `configured:false` conserva su forma y omite ambos campos. |
-| GET | `/api/forja/arena` | Temporada, brechas, MVP, misión propia y campos públicos de cada jugador; cada jugador lleva un `playerId` opaco estable, `isMe` y, cuando el id puede resolverse, `character:{id,tier,faction}`. |
-| POST | `/api/forja/character` | Body owner-scoped `{id}`; persiste una elección válida y responde `{ok:true,character:{id,tier,faction,chosen}}`. |
-| POST | `/api/forja/validate-login` | Body `{login}` owner-scoped, rate-limit 8/min. Valida formato y existencia por el lector canónico; responde `{ok,exists,canonicalLogin,name}` y 503 si GitHub entrega datos stale. |
-| POST | `/api/forja/refresh` | Refresca únicamente al dueño derivado del principal; ignora repeticiones dentro de 60 segundos. |
+| GET | `/api/forja/me` | Snapshot privado sin `prs`; XP, liga, duelo, logros, vitrina, misiones, Balrog y personaje. `boss.hitters[]` ya trae `character`. |
+| GET | `/api/forja/arena` | Temporada, roster público, feed tipado de 72 h, brechas, MVP y Balrog; nunca publica login, username, títulos ni URLs. |
+| GET | `/api/forja/catalog` | Catálogo estático con ETag y `Cache-Control: private, no-cache`. |
+| POST | `/api/forja/character` | Persiste `{id}` owner-scoped. |
+| POST | `/api/forja/showcase` | Persiste hasta tres ids únicos y desbloqueados. |
+| POST | `/api/forja/validate-login` | Valida formato/existencia con límite 8/min; datos stale de GitHub responden 503. |
+| POST | `/api/forja/refresh` | Refresca solo al owner autenticado, con cooldown. |
 
-## Persistencia
+El principal por token equivale al host; cualquier otro request sin principal queda fail-closed. Query/body nunca eligen owner.
 
-- Dueño: `userDataDir(owner)/forja/me.json`.
-- Perfil GitHub validado: `userDataDir(owner)/forja/github-profile.json` con login canónico, nombre público y fecha; solo sirve como fallback de `displayName` cuando `identity.name` está vacío.
-- Personaje elegido: `userDataDir(owner)/forja/character.json` con `{id,chosenAt}`; un id ausente o inválido cae en una asignación determinística sin escritura.
-- Arena pública: `userDataDir(hostUser())/forja/arena.json`.
-- Historial acumulado del bot: `userDataDir(hostUser())/forja/bot-prs.json`.
-- Caché de GitHub: `~/.cwc-data/comms/pr-author-cache/`, administrada por el lector canónico host-global de `comms`.
+## Cálculo
 
-No se permite calcular rutas user-scoped al importar el módulo. `store.js` las resuelve dentro de cada llamada y escribe con `writeJsonAtomic`.
+Cada PR vale 20 XP más bono por líneas: 10 (<50), 15 (<300), 25 (<1000), 35 (resto). Por día local, los primeros tres conservan el total, del cuarto al sexto reciben la mitad y los demás un cuarto; se redondea con `Math.round`.
 
-Los archivos `forja/festejos.json` que puedan existir de versiones anteriores quedan intactos en disco por preservación de datos, pero La Forja ya no los lee ni los escribe.
+Desde `2026-W51`, cada semana selecciona tres misiones por FNV-1a. El Balrog recibe un golpe por PR y usa `max(20, round(1,1 × promedio de las cuatro semanas previas))`; al caer paga 100 XP a quien golpeó. Los tiers de logro pagan 50/100/200/400 XP desde el inicio zonal de esa época. Liga mensual: Bronce 0–299, Plata 300–799, Oro 800–1499 y Mithril desde 1500.
 
-## GitHub y atribución
+Los duelos se calculan cronológicamente. Para semana W, el ranking queda congelado con todo evento XP cuyo instante sea anterior al inicio de W y el plantel incluye solo jugadores cuyo `configuredAt` sea anterior al cierre. La puntuación usa únicamente PRs de W; el ganador recibe 75 XP al cierre. Al cerrar, pares, puntajes y ganador se persisten en el host y las corridas siguientes los toman como entrada fija. Con plantel impar, el último reutiliza al rival anterior.
 
-Toda lectura pasa por `comms/pr-read-shared.js`: `listMergedPrsByAuthor()` ejecuta `gh` con la autenticación del host, repo explícito `Mordor-Staffing/tolkien`, caché de 150 segundos y fallback stale al último bueno; `getLatestMergedActivity()` sondea el PR mergeado con actividad más reciente; `githubUserExists()` valida/perfila. La primera lectura de una identidad pide hasta 1000 PRs; las incrementales piden los 50 más recientes y se unen por número. El primer ciclo tras arrancar y todo refresh manual hacen la consulta completa de autores. Los errores de red/5xx conservan el último snapshot bueno marcado stale. Los P perfiles sin `identity.name` suman P validaciones iniciales y luego quedan persistidos/cacheados. Las lecturas directas+bot corren en un pool de hasta 3. No se consultan ni atribuyen bots excluidos.
+`trono` cuenta solo meses cerrados y admite empates. Las medallas legacy fueron eliminadas: no existe un segundo sistema contradictorio con ids de logros.
 
-Cada snapshot personal conserva tres relojes distintos: `generatedAt` es cuándo se computó; `fetchedAt`, la última lectura directa fresca; y `dataAsOf`, la última vez que tanto la lectura directa como la del bot fueron exitosas y no stale. `dataAsOf` no avanza ante ningún fallo o fallback stale. `lastAttemptAt` avanza en cada intento del jugador, incluso fallido, y el refresh manual aplica su límite contra el más reciente entre `fetchedAt` y `lastAttemptAt`. La arena publica el `dataAsOf` más antiguo de todos los jugadores como watermark conjunto.
+## i18n y transición del payload
 
-## Privacidad y reglas
+El contrato nuevo usa ids + parámetros numéricos. `feed` publica `{type, at, playerId, params, icon}`. El catálogo contiene ids, umbrales y recompensas sin nombres/descripciones localizados.
 
-- Todos los endpoints exigen un principal autenticado con `username`; si falta responden 401, sin fallback al host. Query y body nunca deciden usuario.
-- `me.json` puede contener PRs, títulos, impacto y medallas: jamás se mezcla con otro dueño ni se sirve en arena.
-- Arena persiste y sirve solo `playerId` opaco, nombre visible, iniciales y métricas agregadas; no expone username, login GitHub, títulos ni URLs de PR. `isMe` se agrega al servir comparando `playerId`, nunca por ranking.
-- Que la arena muestre los nombres visibles de colegas es intencional; son parte del contrato público de la competencia, a diferencia del username y login GitHub.
-- Los defaults visibles en español viven como datos junto a sus ids estables en `compute.js`; un frontend futuro traduce por id.
-- Un fallo de GitHub nunca reemplaza el snapshot bueno por un vacío: se conserva, se marca `stale` y se registra el error sin credenciales.
+El cliente lee `/catalog` y traduce por ids/params. `/me` publica solo el estado dinámico de cada logro; misión, nivel, liga, temporada, hitos y feed tampoco repiten textos o metadatos estáticos. `/arena` no publica el emparejamiento de duelos.
 
-## Rendimiento
+`medals` ya no se emite y el cliente ya no contiene UI ni textos de trofeos legacy.
 
-`compute.js` reutiliza un `Intl.DateTimeFormat` por zona horaria porque construirlo por cada fecha bloquea el event loop, y conserva en un memo acotado las claves de día y mes por zona + `mergedAt`. El refresher evita las lecturas por autor cuando `getLatestMergedActivity()` confirma que no cambió la actividad mergeada; el primer ciclo, los refresh manuales, los cambios de login y cualquier fallo del sondeo consultan completo. Al omitir `prs`, los tres snapshots reales medidos bajaron de 33.344–52.165 bytes a 4.537–4.552 bytes por respuesta de `/me`. Los presupuestos del benchmark son 20 ms para 3×85 PRs, 50 ms para 3×300 y 150 ms para 10×300. Corré `node scripts/forja-bench.mjs` y exigí los tres escenarios en `OK` antes de cerrar cualquier cambio en `compute.js`.
+## Persistencia y privacidad
+
+- `userDataDir(owner)/forja/me.json`: snapshot privado; puede contener PRs/títulos, nunca se sirve completo.
+- `github-profile.json`, `character.json`, `showcase.json`: perfil validado y elecciones owner-scoped.
+- `userDataDir(hostUser())/forja/arena.json`: snapshot público agregado.
+- `userDataDir(hostUser())/forja/bot-prs.json`: historial incremental del bot.
+- `userDataDir(hostUser())/forja/duels.json`: pares, puntajes y ganador inmutables de semanas cerradas.
+
+Las rutas se resuelven dentro de cada operación, nunca al importar. `dataAsOf` solo avanza si lectura directa y bot fueron frescas; `lastAttemptAt` avanza en todo intento. Arena usa como watermark el `dataAsOf` más antiguo de todos los jugadores.
+
+Toda lectura GitHub pasa por `comms/pr-read-shared.js`. Un fallo nunca reemplaza el snapshot bueno por vacío: se conserva, marca stale y omite credenciales en errores.
+
+## Rendimiento y verificación
+
+El ledger parsea cada `mergedAt` una vez y reutiliza agregados. Bogotá usa su offset estable; otras zonas usan `Intl`. La caché temporal vive solo por corrida y crece con los datos; `playerId` se memoiza por username. El feed mantiene un top 20 acotado.
+
+`node scripts/forja-bench.mjs` usa fecha post-época y mediana de 7 corridas. Deben quedar en OK:
+
+- 3×85 < 20 ms
+- 10×300 < 50 ms
+- 20×1000 < 150 ms
+- 50×2000 < 600 ms
+- misiones, Balrog, logros, ligas, feed, época y regresión de duelos congelados
+
+Después de tocar `.js`, ejecutar `node --check` en cada archivo modificado.

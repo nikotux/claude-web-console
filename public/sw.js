@@ -50,7 +50,7 @@ self.addEventListener('notificationclick', (e) => {
 // módulos JS se cachea on-demand en el fetch handler la primera vez que se
 // piden (evita un install gigante y frágil).
 const SHELL = [
-  '/css/tokens.css', '/css/ui.css', '/css/style.css',
+  '/css/tokens.css', '/css/ui.css', '/css/style.css', '/css/forja.css',
   '/js/main.js',
 ];
 
