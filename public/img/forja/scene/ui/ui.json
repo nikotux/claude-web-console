@@ -1,0 +1,12 @@
+{
+  "panel": { "w": 24, "h": 24, "slice": [8, 8, 8, 8], "fill": true, "scale": 2, "repeat": "stretch" },
+  "panel-gold": { "w": 24, "h": 24, "slice": [8, 8, 8, 8], "fill": true, "scale": 2, "repeat": "stretch" },
+  "plaque": { "w": 52, "h": 24, "slice": [7, 20, 7, 20], "fill": true, "scale": 2, "repeat": "stretch" },
+  "tab": { "w": 38, "h": 24, "slice": [7, 15, 7, 15], "fill": true, "scale": 2, "repeat": "stretch" },
+  "tab-active": { "w": 38, "h": 24, "slice": [7, 15, 7, 15], "fill": true, "scale": 2, "repeat": "stretch" },
+  "ribbon": { "w": 52, "h": 23, "slice": [6, 20, 6, 20], "fill": true, "scale": 2, "repeat": "stretch" },
+  "btn-gold": { "w": 38, "h": 24, "slice": [7, 15, 7, 15], "fill": true, "scale": 2, "repeat": "stretch" },
+  "btn-red": { "w": 38, "h": 24, "slice": [7, 15, 7, 15], "fill": true, "scale": 2, "repeat": "stretch" },
+  "slot": { "w": 38, "h": 24, "slice": [7, 15, 7, 15], "fill": true, "scale": 2, "repeat": "stretch" },
+  "parchment": { "w": 24, "h": 24, "slice": [8, 8, 8, 8], "fill": true, "scale": 2, "repeat": "stretch" }
+}

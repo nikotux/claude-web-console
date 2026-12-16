@@ -62,7 +62,7 @@
 
 .fj-modal { width: min(1180px, 96vw); height: min(835px, 94vh); border-color: color-mix(in srgb, var(--forja-lava) 55%, var(--cwc-border)); background: var(--forja-obsidian); box-shadow: var(--cwc-shadow-lg), 0 0 24px color-mix(in srgb, var(--forja-lava) 18%, transparent); }
 .fj-modal > .dlg-head { border-bottom-color: color-mix(in srgb, var(--forja-lava) 35%, var(--cwc-border)); background: linear-gradient(90deg, color-mix(in srgb, var(--forja-lava) 13%, var(--forja-obsidian)), var(--forja-obsidian)); }
-.fj-modal > .dlg-head .dlg-title { color: var(--forja-cream); font-family: var(--cwc-font-serif); font-weight: 900; }
+.fj-modal > .dlg-head .dlg-title { color: var(--forja-cream); font-family: var(--fj-font-title); font-weight: 700; }
 .fj-modal > .dlg-body { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: 0; overflow: hidden; }
 .fj-modal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-bottom: 1px solid color-mix(in srgb, var(--forja-metal) 35%, var(--forja-obsidian)); background: var(--forja-obsidian); }
 .fj-tabs { display: flex; min-height: 45px; flex: 1 1 220px; align-items: end; gap: 8px; padding: 0 16px; background: var(--forja-obsidian); }
@@ -86,13 +86,13 @@
 
 .fj-salon, .fj-arena { position: relative; min-height: 100%; padding: 18px; color: var(--cwc-text); }
 .fj-intro { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--forja-lava) 38%, var(--cwc-border)); border-radius: var(--cwc-radius-md); background: linear-gradient(100deg, color-mix(in srgb, var(--forja-basalt) 80%, var(--cwc-bg-panel)), var(--forja-obsidian)); }
-.fj-intro h1 { margin: 0; color: var(--forja-cream); font-family: var(--cwc-font-serif); font-size: var(--cwc-fs-xl); letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 0 10px color-mix(in srgb, var(--forja-ember) 40%, transparent); }
+.fj-intro h1 { margin: 0; color: var(--forja-cream); font-family: var(--fj-font-title); font-size: var(--cwc-fs-xl); letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 0 10px color-mix(in srgb, var(--forja-ember) 40%, transparent); }
 .fj-intro p { margin: 4px 0 0; color: var(--forja-muted); font-size: var(--cwc-fs-xs); }
 .fj-privacy { display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 10px; border: 1px solid var(--cwc-border-strong); border-radius: 999px; background: var(--cwc-bg-chip); color: var(--cwc-text-secondary); font-family: var(--cwc-font-mono); font-size: var(--cwc-fs-2xs); }
 .fj-icon { display: inline-flex; align-items: center; justify-content: center; }
 .fj-section { margin-top: 10px; padding: 13px 14px; border: 1px solid color-mix(in srgb, var(--forja-lava) 28%, var(--cwc-border)); border-radius: var(--cwc-radius-md); background: linear-gradient(145deg, color-mix(in srgb, var(--forja-basalt) 35%, var(--forja-obsidian)), var(--forja-obsidian)); }
 .fj-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-.fj-section-title { margin: 0; color: var(--forja-gold); font-family: var(--cwc-font-serif); font-size: var(--cwc-fs-md); letter-spacing: .12em; text-transform: uppercase; }
+.fj-section-title { margin: 0; color: var(--forja-gold); font-family: var(--fj-font-title); font-size: var(--cwc-fs-md); letter-spacing: .12em; text-transform: uppercase; }
 .fj-section-aside { color: var(--forja-muted); font-family: var(--cwc-font-mono); font-size: var(--cwc-fs-2xs); text-transform: uppercase; }
 .fj-chronicle { display: flex; overflow-x: auto; padding: 4px 2px 8px; }
 .fj-milestone { position: relative; display: grid; min-width: 165px; flex: 1; justify-items: center; padding: 0 8px; text-align: center; }
@@ -142,13 +142,13 @@
 .fj-podium-player--me .fj-arena-avatar { outline: 2px solid var(--forja-molten); outline-offset: 5px; }
 .fj-arena-level { position: absolute; right: -7px; bottom: 0; padding: 2px 4px; border: 1px solid var(--forja-metal); border-radius: var(--cwc-radius-sm); background: var(--forja-coal); color: var(--forja-cream); font-size: calc(var(--cwc-fs-2xs) * 1.3); line-height: 1; }
 .fj-you { position: absolute; top: 5px; left: -30px; padding: 3px 5px; border: 1px solid var(--forja-ember); border-radius: var(--cwc-radius-sm); background: var(--forja-lava); color: var(--forja-cream); font-size: var(--cwc-fs-2xs); text-transform: uppercase; box-shadow: 0 0 8px var(--forja-lava); }
-.fj-player-name { margin-top: 10px; color: var(--forja-cream); font-family: var(--cwc-font-serif); font-size: calc(var(--cwc-fs-lg) * 1.3); line-height: 1; letter-spacing: .08em; text-transform: uppercase; }
+.fj-player-name { margin-top: 10px; color: var(--forja-cream); font-family: var(--fj-font-ui); font-size: calc(var(--cwc-fs-lg) * 1.3); line-height: 1; letter-spacing: .08em; text-transform: uppercase; }
 .fj-player-title { margin-top: 3px; overflow: hidden; color: var(--forja-ember); font-family: var(--cwc-font-mono); font-size: var(--cwc-fs-2xs); white-space: nowrap; text-overflow: ellipsis; text-transform: uppercase; }
 .fj-season-score { margin-top: 7px; color: var(--forja-gold); font-family: var(--cwc-font-mono); font-size: calc(var(--cwc-fs-xl) * 1.3); line-height: 1; }
 .fj-total-score, .fj-gap { margin-top: 3px; font-family: var(--fj-font-ui); font-size: calc(var(--cwc-fs-2xs) * 1.3); font-weight: 400; font-synthesis: none; line-height: 1.1; }
 .fj-total-score { color: var(--cwc-text-secondary); }
 .fj-gap { position: absolute; right: 0; bottom: 52px; left: 0; color: var(--forja-muted); }
-.fj-pedestal { position: absolute; right: 0; bottom: 0; left: 0; display: grid; height: 45px; place-items: center; border-top: 2px solid var(--forja-lava); background: linear-gradient(115deg, var(--forja-obsidian), color-mix(in srgb, var(--forja-lava) 35%, var(--forja-coal)), var(--forja-obsidian)); color: var(--forja-ember); font-family: var(--cwc-font-serif); font-size: calc(var(--cwc-fs-xl) * 2); font-weight: 900; text-shadow: 0 0 10px var(--forja-lava); clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%); }
+.fj-pedestal { position: absolute; right: 0; bottom: 0; left: 0; display: grid; height: 45px; place-items: center; border-top: 2px solid var(--forja-lava); background: linear-gradient(115deg, var(--forja-obsidian), color-mix(in srgb, var(--forja-lava) 35%, var(--forja-coal)), var(--forja-obsidian)); color: var(--forja-ember); font-family: var(--fj-font-ui); font-size: calc(var(--cwc-fs-xl) * 2); font-weight: 400; text-shadow: 0 0 10px var(--forja-lava); clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%); }
 .fj-podium-player--1 .fj-pedestal { height: 72px; border-top-color: var(--forja-gold); color: var(--forja-gold); }
 
 .fj-config-form { display: grid; gap: 13px; }
@@ -505,5 +505,426 @@
   .fj-duel-meta > * { padding-right: 0; border-right: 0; }
   .fj-feed-event { grid-template-columns: 30px minmax(0, 1fr); }
   .fj-feed-event time { grid-column: 2; }
+}
+
+/* Kit de escenario 9-slice. Los valores salen de scene/ui/ui.json. */
+.fj-frame-panel,
+.fj-frame-panel-gold,
+.fj-frame-plaque,
+.fj-frame-tab,
+.fj-frame-tab-active,
+.fj-frame-ribbon,
+.fj-frame-button-gold,
+.fj-frame-button-red,
+.fj-frame-slot,
+.fj-frame-parchment {
+  border-style: solid;
+  background-clip: padding-box;
+  image-rendering: pixelated;
+}
+.fj-frame-panel { border-width: 16px; border-image-source: url('/img/forja/scene/ui/panel.png'); border-image-slice: 8 fill; border-image-repeat: stretch; }
+.fj-frame-panel-gold { border-width: 16px; border-image-source: url('/img/forja/scene/ui/panel-gold.png'); border-image-slice: 8 fill; border-image-repeat: stretch; }
+.fj-frame-plaque { border-width: 14px 40px; border-image-source: url('/img/forja/scene/ui/plaque.png'); border-image-slice: 7 20 fill; border-image-repeat: stretch; }
+.fj-frame-tab { border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/tab.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; }
+.fj-frame-tab-active { border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/tab-active.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; }
+.fj-frame-ribbon { border-width: 12px 40px; border-image-source: url('/img/forja/scene/ui/ribbon.png'); border-image-slice: 6 20 fill; border-image-repeat: stretch; }
+.fj-frame-button-gold { border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/btn-gold.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; }
+.fj-frame-button-red { border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/btn-red.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; }
+.fj-frame-slot { border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/slot.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; }
+.fj-frame-parchment { border-width: 16px; border-image-source: url('/img/forja/scene/ui/parchment.png'); border-image-slice: 8 fill; border-image-repeat: stretch; }
+
+/* El fondo pertenece al cuerpo fijo del modal; sólo el panel interior scrollea. */
+.fj-modal > .dlg-body[data-scene] { position: relative; isolation: isolate; font-family: var(--fj-font-ui); font-weight: 400; font-synthesis: none; }
+.fj-modal > .dlg-body[data-scene]::before { position: absolute; z-index: 0; inset: 0; background-position: center; background-size: cover; content: ''; image-rendering: pixelated; pointer-events: none; will-change: transform; }
+.fj-modal > .dlg-body[data-scene='salon']::before { background-image: radial-gradient(circle at 50% 35%, transparent 15%, rgba(12, 5, 12, .42) 78%), linear-gradient(rgba(18, 5, 17, .18), rgba(11, 4, 12, .58)), url('/img/forja/scene/bg-salon.webp'); }
+.fj-modal > .dlg-body[data-scene='misiones']::before { background-image: radial-gradient(circle at 50% 32%, transparent 12%, rgba(12, 5, 12, .48) 80%), linear-gradient(rgba(18, 7, 12, .2), rgba(11, 4, 12, .6)), url('/img/forja/scene/bg-misiones.webp'); }
+.fj-modal > .dlg-body[data-scene='logros']::before { background-image: radial-gradient(circle at 50% 30%, transparent 10%, rgba(10, 5, 13, .48) 80%), linear-gradient(rgba(16, 7, 18, .18), rgba(9, 4, 12, .62)), url('/img/forja/scene/bg-logros.webp'); }
+.fj-modal > .dlg-body[data-scene='arena']::before { background-image: radial-gradient(circle at 50% 26%, transparent 8%, rgba(11, 5, 14, .46) 80%), linear-gradient(rgba(18, 7, 20, .16), rgba(10, 4, 13, .62)), url('/img/forja/scene/bg-arena.webp'); }
+.fj-modal > .dlg-body[data-scene] > * { position: relative; z-index: 1; }
+.fj-modal-toolbar, .fj-tabs, .fj-tab-panel { background: transparent; }
+.fj-modal-toolbar { border-bottom: 0; }
+.fj-tab-panel { overscroll-behavior: contain; }
+
+/* Fuente pixel dentro del modal; la ficha lateral conserva su tipografía. */
+.fj-modal > .dlg-body :where(p, span, strong, b, button, a, time, small, li) { font-family: var(--fj-font-ui); font-weight: 400; font-synthesis: none; }
+.fj-modal > .dlg-body :where(h1, h2, h3, h4, .fj-tab, .fj-section-title, .fj-rank-title) { font-family: var(--fj-font-title); font-weight: 700; font-synthesis: none; text-transform: uppercase; }
+
+/* Aplicación del kit a los componentes actuales. */
+.fj-tab { display: inline-flex; min-width: 0; min-height: 54px; align-items: center; justify-content: center; gap: 7px; padding: 0 7px; border-style: solid; border-width: 14px 30px; border-image-source: url('/img/forja/scene/ui/tab.png'); border-image-slice: 7 15 fill; border-image-repeat: stretch; background: transparent; box-shadow: none; image-rendering: pixelated; }
+.fj-tab--active { border-image-source: url('/img/forja/scene/ui/tab-active.png'); background: transparent; box-shadow: none; color: var(--forja-cream); }
+.fj-tab::before,
+.fj-scene-icon,
+.fj-rank-title::before,
+.fj-rank-title::after,
+.fj-arena-banner h1::before,
+.fj-arena-banner h1::after,
+.fj-missions-reset--icon::before,
+.fj-feed-icon,
+.fj-league-shield,
+.fj-pedestal::before,
+.fj-pedestal::after { display: inline-block; width: 32px; height: 32px; flex: 0 0 auto; background-image: url('/img/forja/scene/icons.png'); background-repeat: no-repeat; content: ''; image-rendering: pixelated; }
+.fj-tab[data-scene='salon']::before, .fj-rank-title::before, .fj-rank-title::after, .fj-arena-banner h1::before, .fj-arena-banner h1::after { background-position: 0 0; }
+.fj-tab[data-scene='misiones']::before { background-position: -34px 0; }
+.fj-tab[data-scene='logros']::before { background-position: -68px 0; }
+.fj-tab[data-scene='arena']::before { background-position: -102px 0; }
+
+.fj-pixel-heading,
+.fj-pixel-label,
+.fj-section-title,
+.fj-missions-head h1,
+.fj-achievements-head h1,
+.fj-arena-banner h1,
+.fj-weekly-boss__head,
+.fj-arena-panel__head {
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: 14px 40px;
+  border-image-source: url('/img/forja/scene/ui/plaque.png');
+  border-image-slice: 7 20 fill;
+  border-image-repeat: stretch;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+  text-align: center;
+}
+.fj-pixel-heading, .fj-missions-head h1, .fj-achievements-head h1, .fj-arena-banner h1 { display: flex; min-height: 58px; align-items: center; justify-content: center; }
+.fj-arena-banner h1 { gap: 10px; }
+.fj-section-title { display: flex; min-height: 50px; flex: 1; align-items: center; justify-content: center; }
+.fj-section-head { align-items: center; }
+.fj-pixel-label { top: -18px; min-height: 48px; padding: 0; }
+.fj-missions-head, .fj-achievements-head, .fj-arena-banner { border: 0; background: transparent; box-shadow: none; }
+.fj-missions-head h1, .fj-achievements-head h1, .fj-arena-banner h1 { width: min(760px, 100%); }
+.fj-weekly-boss__head, .fj-arena-panel__head { margin: -12px 16px 10px; padding: 0 8px; }
+.fj-weekly-boss__head { position: relative; z-index: 2; }
+.fj-weekly-boss__head p { margin-top: -7px; }
+
+section.fj-hall,
+.fj-pixel-box,
+section.fj-arena-panel,
+section.fj-weekly-boss,
+aside.fj-achievement-detail,
+section.fj-achievement-grid,
+section.fj-section,
+.fj-character-selector {
+  border-style: solid;
+  border-width: 16px;
+  border-image-source: url('/img/forja/scene/ui/panel.png');
+  border-image-slice: 8 fill;
+  border-image-repeat: stretch;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+}
+.fj-showcase,
+section.fj-league-panel,
+.fj-duel-panel {
+  border-image-source: url('/img/forja/scene/ui/panel-gold.png');
+}
+.fj-rank-title {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-style: solid;
+  border-width: 12px 40px;
+  border-image-source: url('/img/forja/scene/ui/ribbon.png');
+  border-image-slice: 6 20 fill;
+  border-image-repeat: stretch;
+  background: transparent;
+  box-shadow: none;
+  color: #33170d;
+  image-rendering: pixelated;
+  text-shadow: 1px 1px #e6b651;
+}
+.fj-pixel-button, .fj-change-hero {
+  border-style: solid;
+  border-width: 14px 30px;
+  border-image-source: url('/img/forja/scene/ui/btn-gold.png');
+  border-image-slice: 7 15 fill;
+  border-image-repeat: stretch;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+}
+.fj-boss-chest, .fj-salon-missions {
+  border-style: solid;
+  border-width: 14px 30px;
+  border-image-source: url('/img/forja/scene/ui/btn-red.png');
+  border-image-slice: 7 15 fill;
+  border-image-repeat: stretch;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+}
+.fj-mini-stat, li.fj-feed-event, .fj-league-rank, .fj-boss-hitter, .fj-recent, .fj-milestone {
+  border-style: solid;
+  border-width: 14px 30px;
+  border-image-source: url('/img/forja/scene/ui/slot.png');
+  border-image-slice: 7 15 fill;
+  border-image-repeat: stretch;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+}
+.fj-boss-hitter, .fj-milestone { border-width: 7px 15px; }
+.fj-weekly-mission {
+  border-style: solid;
+  border-width: 16px;
+  border-image-source: url('/img/forja/scene/ui/parchment.png');
+  border-image-slice: 8 fill;
+  border-image-repeat: stretch;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  image-rendering: pixelated;
+}
+.fj-weekly-mission::before { content: none; }
+
+/* Atlas de insignias e iconos. */
+.fj-level-badge { width: 96px; min-height: 96px; justify-self: center; border: 0; background: url('/img/forja/scene/icons.png') 0 -136px / 608px 232px no-repeat; box-shadow: none; image-rendering: pixelated; }
+.fj-level-badge span { margin-top: 17px; font-size: 1.05rem; }
+.fj-level-badge strong { font-size: 2.8rem; text-shadow: 2px 2px 0 #3c1321; }
+.fj-streak-value { display: flex; min-width: 0; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.fj-icon-fire { background-position: -238px -34px; }
+.fj-missions-reset--icon { display: inline-flex; align-items: center; gap: 6px; }
+.fj-missions-reset--icon::before { background-position: -272px -34px; }
+.fj-league-shield { position: static; width: 32px; height: 32px; clip-path: none; filter: drop-shadow(2px 2px 0 #080507); }
+.fj-league-shield::after { content: none; }
+.fj-league-rank--mithril .fj-league-shield { background-position: -136px 0; }
+.fj-league-rank--oro .fj-league-shield { background-position: -170px 0; }
+.fj-league-rank--plata .fj-league-shield { background-position: -204px 0; }
+.fj-league-rank--bronce .fj-league-shield { background-position: -238px 0; }
+.fj-feed-icon { font-size: 0; }
+.fj-feed-icon--merge { background-position: -34px -34px; }
+.fj-feed-icon--erupcion { background-position: -68px -34px; }
+.fj-feed-icon--level { background-position: -102px -34px; }
+.fj-feed-icon--boss { background-position: -136px -34px; }
+.fj-feed-icon--duel { background-position: -170px -34px; }
+.fj-feed-icon--chest { background-position: -204px -34px; }
+
+/* Podio real: pedestal por puesto y laureles sobre la cartela. */
+.fj-podium-player { padding-bottom: 118px; }
+.fj-podium-player--1 { padding-bottom: 138px; }
+.fj-arena .fj-pedestal {
+  height: 112px;
+  padding: 0 38px 18px;
+  border: 0;
+  background: url('/img/forja/scene/podium-2.png') center bottom / 100% 100% no-repeat;
+  clip-path: none;
+  color: #dbe4ef;
+  font-size: 3.75rem;
+  line-height: .8;
+  text-shadow: 2px 0 #1a0d0a, 0 2px #1a0d0a, 2px 2px #1a0d0a, 4px 2px #1a0d0a, 2px 4px #1a0d0a, 4px 4px #1a0d0a;
+  image-rendering: pixelated;
+}
+.fj-arena .fj-podium-player--1 .fj-pedestal { height: 132px; background-image: url('/img/forja/scene/podium-1.png'); color: #ffd34f; }
+.fj-arena .fj-podium-player--3 .fj-pedestal { background-image: url('/img/forja/scene/podium-3.png'); color: #d98545; }
+.fj-pedestal::before, .fj-pedestal::after { position: absolute; bottom: 10px; }
+.fj-pedestal::before { left: calc(50% - 72px); background-position: -272px 0; }
+.fj-pedestal::after { right: calc(50% - 72px); background-position: 0 -34px; }
+
+/* Los canvas animados viven en su propia capa para no repintar los marcos. */
+.fj-hero-canvas, .fj-boss-canvas { contain: paint; transform: translateZ(0); will-change: transform; }
+.fj-arena .fj-arena-stage { border: 0; background: transparent; box-shadow: none; }
+.fj-arena .fj-arena-stage::after { background: linear-gradient(180deg, rgba(20, 8, 23, .06), rgba(10, 4, 12, .36)); }
+.fj-duel-panel::before, .fj-hall::before, .fj-weekly-boss::before { opacity: .72; }
+
+@media (max-width: 900px) {
+  section.fj-hall, .fj-pixel-box, section.fj-arena-panel, section.fj-weekly-boss,
+  aside.fj-achievement-detail, section.fj-achievement-grid, section.fj-section,
+  .fj-character-selector, .fj-weekly-mission { border-width: 8px; }
+  .fj-pixel-heading, .fj-pixel-label, .fj-section-title, .fj-missions-head h1,
+  .fj-achievements-head h1, .fj-arena-banner h1, .fj-weekly-boss__head,
+  .fj-arena-panel__head { border-width: 7px 20px; }
+  .fj-weekly-boss__stage { grid-template-columns: minmax(190px, .8fr) minmax(230px, 1fr) 160px; }
+}
+
+@media (max-width: 560px) {
+  .fj-modal { width: 96vw; }
+  .fj-modal-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .fj-tabs { display: grid; width: 100%; min-height: 48px; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 0 3px; }
+  .fj-tab { min-height: 48px; gap: 2px; padding: 0; border-width: 7px 8px; font-size: .55rem; letter-spacing: -.03em; }
+  .fj-tab::before { width: 24px; height: 24px; background-size: 228px 87px; }
+  .fj-tab[data-scene='misiones']::before { background-position: -25.5px 0; }
+  .fj-tab[data-scene='logros']::before { background-position: -51px 0; }
+  .fj-tab[data-scene='arena']::before { background-position: -76.5px 0; }
+  .fj-motion-toggle { margin: 0 0 4px 4px; }
+  .fj-login-chip { max-width: 155px; margin: 0 4px 4px 0; overflow: hidden; }
+  .fj-login-chip__action { display: none; }
+  .fj-salon, .fj-arena, .fj-misiones-tab, .fj-logros-tab { padding: 8px; }
+  .fj-pixel-heading, .fj-pixel-label, .fj-section-title, .fj-missions-head h1,
+  .fj-achievements-head h1, .fj-arena-banner h1, .fj-weekly-boss__head,
+  .fj-arena-panel__head { border-width: 7px 14px; }
+  .fj-pixel-button, .fj-change-hero, .fj-boss-chest, .fj-salon-missions,
+  .fj-mini-stat, li.fj-feed-event, .fj-league-rank, .fj-recent { border-width: 7px 12px; }
+  .fj-rank-title { border-width: 6px 18px; }
+  .fj-rank-title::before, .fj-rank-title::after, .fj-arena-banner h1::before, .fj-arena-banner h1::after { display: none; }
+  .fj-section-head { align-items: stretch; flex-direction: column; }
+  .fj-section-aside { text-align: center; }
+  .fj-weekly-boss__head, .fj-arena-panel__head { margin-right: 5px; margin-left: 5px; }
+  .fj-arena .fj-podium-grid { min-width: 0; gap: 0; padding: 18px 0 0; }
+  .fj-arena .fj-podium-player { min-width: 0; padding-bottom: 92px; }
+  .fj-arena .fj-podium-player--1 { padding-bottom: 106px; }
+  .fj-arena .fj-pedestal { height: 88px; padding: 0 24px 12px; font-size: 1.35rem; }
+  .fj-arena .fj-podium-player--1 .fj-pedestal { height: 102px; }
+  .fj-pedestal::before, .fj-pedestal::after { display: none; }
+  .fj-pj-podium-stage { width: 200px; margin-right: -52px; margin-left: -52px; transform: scale(.48); transform-origin: bottom center; }
+  .fj-podium-player--1 .fj-pj-podium-stage { width: 240px; margin-right: -70px; margin-left: -70px; }
+  .fj-player-name { max-width: 100%; overflow: hidden; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+  .fj-arena .fj-player-title, .fj-arena .fj-league-chip, .fj-arena .fj-total-score,
+  .fj-arena .fj-gap, .fj-arena .fj-pj-mvp-chip { display: none; }
+  .fj-arena .fj-season-score { max-width: 100%; overflow: hidden; font-size: .9rem; text-overflow: ellipsis; white-space: nowrap; }
+  .fj-arena .fj-arena-stage, .fj-arena .fj-podium-grid { min-height: 500px; overflow: hidden; }
+  .fj-achievement-ladder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Segunda pasada del escenario: composición, legibilidad y atlas sin sangrado. */
+.fj-modal .fj-weekly-mission h2 {
+  color: #2f180e;
+  font-family: var(--fj-font-ui);
+  font-size: clamp(1.65rem, 2.25vw, 1.9rem);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1;
+  text-transform: none;
+}
+.fj-achievement-column > h2 {
+  overflow: visible;
+  font-family: var(--fj-font-title);
+  font-size: clamp(.58rem, .78vw, .76rem);
+  letter-spacing: -.045em;
+  white-space: nowrap;
+}
+
+/* La columna izquierda queda abierta al escenario; sólo las estadísticas conservan panel. */
+section.fj-hall {
+  grid-template-columns: minmax(330px, .82fr) minmax(0, 1.4fr);
+  gap: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  isolation: isolate;
+}
+.fj-hall::before, .fj-hall-hero::before { content: none; }
+.fj-hall-hero {
+  min-height: 520px;
+  align-content: start;
+  gap: 4px;
+  overflow: visible;
+  padding: 0 8px 10px;
+  border: 0;
+}
+.fj-hall-hero > .fj-pixel-heading { position: relative; z-index: 4; width: min(290px, 100%); }
+.fj-hall-hero-stage {
+  position: relative;
+  display: grid;
+  width: min(360px, 100%);
+  height: 378px;
+  place-items: end center;
+  margin-top: -8px;
+}
+.fj-hall-hero-stage .fj-hero-canvas { position: absolute; z-index: 2; bottom: 52px; left: 50%; transform: translateX(-50%) translateZ(0); }
+.fj-hall-pedestal {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  left: 50%;
+  width: min(330px, 96%);
+  height: 150px;
+  background: url('/img/forja/scene/podium-1.png') center bottom / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  transform: translateX(-50%);
+}
+.fj-change-hero { position: relative; z-index: 3; margin-top: -12px; }
+.fj-hall-stats {
+  position: relative;
+  padding: 16px;
+  border-style: solid;
+  border-width: 16px;
+  border-image-source: url('/img/forja/scene/ui/panel.png');
+  border-image-slice: 8 fill;
+  border-image-repeat: stretch;
+  background: transparent;
+  image-rendering: pixelated;
+  isolation: isolate;
+}
+.fj-hall-stats::before { position: absolute; z-index: -1; inset: 0; background: rgba(16, 7, 15, .68); content: ''; pointer-events: none; will-change: transform; }
+.fj-level-badge { color: #fff4cf; text-align: center; }
+.fj-level-badge span { margin-top: 13px; color: #fff4cf; font-size: 1.05rem; text-shadow: 1px 0 #2b0d18, -1px 0 #2b0d18, 0 1px #2b0d18, 0 -1px #2b0d18; }
+.fj-level-badge strong { color: #fff8dc; font-size: 3.1rem; text-shadow: 2px 0 #35101e, -2px 0 #35101e, 0 2px #35101e, 0 -2px #35101e, 2px 2px #35101e; }
+.fj-streak-box { min-height: 112px; }
+.fj-streak-box strong { font-size: clamp(1.8rem, 2.6vw, 2.5rem); }
+.fj-icon-fire { width: 64px; height: 64px; background-position: -476px -68px; background-size: 608px 232px; }
+
+/* El héroe pisa la cara superior; la cartela y todos los datos quedan en zonas separadas. */
+.fj-arena .fj-podium-grid { min-height: 560px; align-items: end; padding-top: 12px; }
+.fj-arena .fj-podium-player, .fj-arena .fj-podium-player--1 { align-self: end; padding-bottom: 0; }
+.fj-podium-visual { position: relative; width: 100%; height: 302px; }
+.fj-podium-player--1 .fj-podium-visual { height: 346px; }
+.fj-podium-visual .fj-pj-podium-stage { position: absolute; z-index: 2; bottom: 50px; left: 50%; transform: translateX(-50%); }
+.fj-podium-player--1 .fj-podium-visual .fj-pj-podium-stage { bottom: 62px; }
+.fj-podium-visual .fj-arena-avatar { position: absolute; z-index: 2; bottom: 105px; left: 50%; transform: translateX(-50%); }
+.fj-arena .fj-podium-visual .fj-pedestal {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  align-items: end;
+  padding: 0 38px 15px;
+}
+.fj-podium-details { display: grid; min-width: 0; justify-items: center; align-content: start; gap: 2px; padding: 4px 4px 0; }
+.fj-arena .fj-player-name { margin-top: 0; }
+.fj-player-faction { color: var(--forja-ember); font-size: 1rem; line-height: 1; text-transform: uppercase; }
+.fj-arena .fj-gap { position: static; margin-top: 2px; }
+.fj-arena .fj-arena-stage::before { height: 32%; }
+.fj-league-panel .fj-arena-panel__head { margin-right: 0; margin-left: 0; }
+.fj-league-panel .fj-arena-panel__head h2 { font-size: .78rem; letter-spacing: -.03em; white-space: nowrap; }
+.fj-arena-banner h1 { width: min(850px, 100%); font-size: clamp(1rem, 2.35vw, 1.72rem); white-space: nowrap; }
+
+@media (max-width: 900px) {
+  section.fj-hall { grid-template-columns: minmax(280px, .8fr) minmax(0, 1.35fr); }
+  .fj-hall-stats { padding: 10px; border-width: 8px; }
+  .fj-achievement-column > h2 { font-size: clamp(.56rem, 1.05vw, .72rem); }
+}
+
+@media (max-width: 760px) {
+  section.fj-hall { grid-template-columns: 1fr; }
+  .fj-hall-hero { min-height: 508px; border: 0; }
+}
+
+@media (max-width: 560px) {
+  /* El atlas conserva coordenadas enteras; se escala el pseudo-elemento completo. */
+  .fj-tab::before { width: 32px; height: 32px; margin: -4px; background-size: auto; transform: scale(.75); }
+  .fj-tab[data-scene='misiones']::before { background-position: -34px 0; }
+  .fj-tab[data-scene='logros']::before { background-position: -68px 0; }
+  .fj-tab[data-scene='arena']::before { background-position: -102px 0; }
+  .fj-hall-hero { min-height: 455px; }
+  .fj-hall-hero-stage { width: 330px; height: 330px; transform: scale(.82); transform-origin: top center; }
+  .fj-change-hero { margin-top: -66px; }
+  .fj-hall-stats { padding: 8px; }
+  .fj-arena-banner { padding-top: 5px; padding-bottom: 5px; }
+  .fj-arena-banner h1 { min-height: 48px; font-size: .72rem; letter-spacing: -.025em; white-space: nowrap; }
+  .fj-arena-banner p { font-size: 1rem; }
+  .fj-arena-top { margin-top: 4px; }
+  .fj-arena .fj-arena-stage, .fj-arena .fj-podium-grid { min-height: 330px; }
+  .fj-arena .fj-podium-grid { align-items: start; padding: 0; }
+  .fj-arena .fj-podium-player, .fj-arena .fj-podium-player--1 { align-self: start; }
+  .fj-podium-visual { height: 220px; }
+  .fj-podium-player--1 .fj-podium-visual { height: 246px; }
+  .fj-podium-visual .fj-pj-podium-stage { bottom: 32px; margin: 0; transform: translateX(-50%) scale(.48); transform-origin: bottom center; }
+  .fj-podium-player--1 .fj-podium-visual .fj-pj-podium-stage { bottom: 38px; margin: 0; }
+  .fj-arena .fj-podium-visual .fj-pedestal { height: 82px; padding: 0 12px 9px; font-size: 2.4rem; }
+  .fj-arena .fj-podium-player--1 .fj-podium-visual .fj-pedestal { height: 94px; }
+  .fj-pedestal::before, .fj-pedestal::after { display: inline-block; bottom: 7px; transform: scale(.7); }
+  .fj-pedestal::before { left: calc(50% - 45px); }
+  .fj-pedestal::after { right: calc(50% - 45px); }
+  .fj-podium-details { gap: 0; padding-top: 1px; }
+  .fj-arena .fj-player-name { font-size: .72rem; }
+  .fj-arena .fj-season-score { margin-top: 2px; font-size: .88rem; }
+  .fj-arena .fj-player-faction, .fj-arena .fj-player-title, .fj-arena .fj-league-chip,
+  .fj-arena .fj-total-score, .fj-arena .fj-gap, .fj-arena .fj-pj-mvp-chip { display: none; }
 }
 

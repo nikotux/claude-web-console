@@ -64,9 +64,13 @@ function renderHallSummary(data, options) {
   const heroSide = node('div', 'fj-hall-hero');
   heroSide.appendChild(node('h2', 'fj-pixel-heading', t('forja.salon.hallTitle', 'MI SALÓN')));
   if (info) {
-    const canvas = heroCanvas({ id: info.id, scale: 2, effects: true, glow: data.character?.tier || 'novato' });
+    const stage = node('div', 'fj-hall-hero-stage');
+    const canvas = heroCanvas({
+      id: info.id, scale: 2, effects: true, glow: data.character?.tier || 'novato', runes: false,
+    });
     canvas.setAttribute('aria-label', info.name);
-    heroSide.appendChild(canvas);
+    stage.append(canvas, node('div', 'fj-hall-pedestal'));
+    heroSide.appendChild(stage);
   }
   const change = node('button', 'fj-pixel-button fj-change-hero', t('forja.salon.changeHero', 'Cambiar héroe'));
   change.type = 'button';
@@ -103,7 +107,11 @@ function renderHallSummary(data, options) {
 
   const middle = node('div', 'fj-hall-middle');
   const streak = node('section', 'fj-pixel-box fj-streak-box');
-  streak.append(node('h3', 'fj-pixel-label', t('forja.salon.streak', 'RACHA')), node('strong', '', t('forja.salon.streakDays', '🔥 {count} días', { count: data.currentStreak || 0 })));
+  const streakValue = node('strong', 'fj-streak-value');
+  const fire = node('span', 'fj-scene-icon fj-icon-fire');
+  fire.setAttribute('aria-hidden', 'true');
+  streakValue.append(fire, document.createTextNode(t('forja.salon.streakDays', '🔥 {count} días', { count: data.currentStreak || 0 }).replace(/^🔥\s*/u, '')));
+  streak.append(node('h3', 'fj-pixel-label', t('forja.salon.streak', 'RACHA')), streakValue);
   middle.append(streak, renderShowcase(data, options));
   statsSide.appendChild(middle);
 
@@ -257,13 +265,7 @@ export function renderSalon(root, data, options) {
   const { icon } = options;
   root.textContent = '';
   const panel = node('div', 'fj-salon');
-  const intro = node('header', 'fj-intro');
-  const title = node('div');
-  title.append(node('h1', '', t('forja.salon.title', 'Mi salón')), node('p', '', t('forja.salon.subtitle', 'Tu recorrido personal en las entrañas de Orodruin')));
-  const privacy = node('span', 'fj-privacy');
-  privacy.append(iconNode(icon, 'lock', 13), document.createTextNode(t('forja.salon.private', 'Solo vos ves esto')));
-  intro.append(title, privacy);
-  panel.append(intro, renderHallSummary(data, options), renderChronicle(data, icon), renderRecent(data));
+  panel.append(renderHallSummary(data, options), renderChronicle(data, icon), renderRecent(data));
   if (data.stale) panel.appendChild(node('p', 'fj-panel-stale', staleLabel(data)));
   panel.appendChild(node('footer', 'fj-footer', t('forja.salon.footer', '1 PR mergeado = XP forjada · tu recorrido es privado')));
   root.appendChild(panel);

@@ -249,7 +249,7 @@
   "forja.missions.chestDefeated": "Balrog defeated! +{xp} XP for the {count} who hit it",
   "forja.arena.seasonUnknown": "CURRENT",
   "forja.arena.header": "ARENA · {month} SEASON",
-  "forja.arena.seasonInfo": "{season} · ends in {days} days",
+  "forja.arena.seasonInfo": "ends in {days} days",
   "forja.arena.league.unranked": "Unranked",
   "forja.arena.league.title": "{name} League",
   "forja.arena.league.titleUnknown": "Your league",

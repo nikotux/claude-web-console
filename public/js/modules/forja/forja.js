@@ -19,6 +19,15 @@ const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const mountCleanups = new WeakMap();
 let modalSequence = 0;
 
+const SCENES = {
+  salon: 'salon', missions: 'misiones', achievements: 'logros', arena: 'arena',
+};
+
+const FEED_ICONS = {
+  'fast-merge': 'merge', combo: 'erupcion', 'level-up': 'level', boss: 'boss',
+  'duel-win': 'duel', achievement: 'chest', mission: 'chest',
+};
+
 const TABS = [
   { id: 'salon', labelKey: 'forja.tabs.salon', labelDefault: 'Mi salón', render: (panel, ctx) => renderSalon(panel, ctx.me, ctx) },
   { id: 'missions', labelKey: 'forja.tabs.missions', labelDefault: 'Misiones', render: (panel, ctx) => renderMisiones(panel, ctx) },
@@ -141,6 +150,7 @@ function buildTabs(modalId) {
   const buttons = new Map(TABS.map((tab, index) => {
     const button = node('button', `fj-tab${index === 0 ? ' fj-tab--active' : ''}`, t(tab.labelKey, tab.labelDefault));
     button.type = 'button';
+    button.dataset.scene = SCENES[tab.id];
     button.id = `fj-tab-${tab.id}-${modalId}`;
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', panel.id);
@@ -154,6 +164,7 @@ function buildTabs(modalId) {
 }
 
 function setActiveTab(ui, id) {
+  ui.sceneRoot.dataset.scene = SCENES[id];
   ui.buttons.forEach((button, tabId) => {
     const active = tabId === id;
     button.classList.toggle('fj-tab--active', active);
@@ -161,6 +172,21 @@ function setActiveTab(ui, id) {
     button.tabIndex = active ? 0 : -1;
   });
   ui.panel.setAttribute('aria-labelledby', ui.buttons.get(id).id);
+}
+
+function decorateArena(panel, arena) {
+  const events = (arena?.feed || []).slice(0, 8);
+  panel.querySelectorAll('.fj-feed-icon').forEach((icon, index) => {
+    icon.textContent = '';
+    icon.classList.add(`fj-feed-icon--${FEED_ICONS[events[index]?.type] || 'erupcion'}`);
+  });
+}
+
+function decorateMissions(panel) {
+  const reset = panel.querySelector('.fj-missions-reset');
+  if (!reset) return;
+  reset.textContent = reset.textContent.replace(/^⏳\s*/u, '');
+  reset.classList.add('fj-missions-reset--icon');
 }
 
 async function renderTab(state, ui, id, selectedAchievementId, activate) {
@@ -191,6 +217,8 @@ async function renderTab(state, ui, id, selectedAchievementId, activate) {
         state.sourceMe.showcase = showcase;
       },
     });
+    if (id === 'arena') decorateArena(ui.panel, arena);
+    if (id === 'missions') decorateMissions(ui.panel);
   } catch (error) {
     if (version !== state.renderVersion) return;
     ui.panel.textContent = '';
@@ -254,6 +282,7 @@ function openForgeModal(ctx, me, mountEl, onChangeLogin) {
   modal.card.classList.add('fj-modal');
   addModalHelp(modal);
   const ui = buildTabs(++modalSequence);
+  ui.sceneRoot = modal.body;
   const motion = motionToggle();
   unsubscribeMotion = motion.unsubscribe;
   const toolbar = node('div', 'fj-modal-toolbar');

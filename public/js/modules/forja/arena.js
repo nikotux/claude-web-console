@@ -1,6 +1,6 @@
 import { t } from '../../ui/i18n.js';
 import { achievementName, leagueName, missionTitle } from './catalog.js';
-import { characterFigure, characterInfo, throneEffect } from './personajes.js';
+import { characterInfo, throneEffect } from './personajes.js';
 import { heroCanvas } from './sprites.js';
 import { countdownParts, relativeTime } from './ui/format.js';
 import { segmentedBar, tierInfo } from './ui/widgets.js';
@@ -15,27 +15,40 @@ function podiumPlayer(player, rank, arena, catalog) {
   const character = characterInfo(player.character?.id);
   const card = node('article', `fj-podium-player fj-podium-player--${rank}${player.isMe ? ' fj-podium-player--me' : ''}${character ? ' fj-pj-podium-player' : ''}`);
   const mvp = arena.mvp && arena.mvp.displayName === player.displayName && arena.mvp.initials === player.initials;
+  const visual = node('div', 'fj-podium-visual');
   if (character) {
     const stage = node('div', 'fj-pj-podium-stage');
     if (rank === 1) stage.appendChild(throneEffect(player.character.faction || character.faction));
-    stage.appendChild(characterFigure(player.character, { size: rank === 1 ? 'podium-1' : 'podium', effects: true }));
+    const canvas = heroCanvas({
+      id: character.id,
+      scale: rank === 1 ? 1.5 : 1.25,
+      effects: false,
+      glow: player.character?.tier || 'novato',
+      crown: rank === 1,
+      runes: false,
+    });
+    canvas.setAttribute('aria-label', character.name);
+    stage.appendChild(canvas);
     stage.appendChild(node('span', 'fj-arena-level', levelCode(player.level)));
     if (player.isMe) stage.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
-    card.appendChild(stage);
+    visual.appendChild(stage);
   } else {
     const avatar = node('div', 'fj-arena-avatar', player.initials || '—');
     avatar.appendChild(node('span', 'fj-arena-level', levelCode(player.level)));
     if (player.isMe) avatar.appendChild(node('span', 'fj-you', t('forja.arena.you', 'Tú')));
-    card.appendChild(avatar);
+    visual.appendChild(avatar);
   }
-  card.append(
+  visual.appendChild(node('div', 'fj-pedestal', `${rank}º`));
+  const details = node('div', 'fj-podium-details');
+  details.append(
     node('strong', 'fj-player-name', player.displayName || t('forja.arena.unknownPlayer', 'Jugador')),
     leagueChip(player.league, catalog),
   );
+  if (character) details.appendChild(node('span', 'fj-player-faction', character.factionLabel));
   const scoreRow = node('div', 'fj-pj-score-row');
   scoreRow.appendChild(node('b', 'fj-season-score', t('forja.arena.rings', '{count} anillos', { count: player.seasonCount || 0 })));
   if (mvp) scoreRow.appendChild(node('span', 'fj-pj-mvp-chip', t('forja.arena.mvpChip', '🔥 +{count} hoy · MVP', { count: arena.mvp.count })));
-  card.append(
+  details.append(
     node('span', 'fj-player-title', levelName(player.level)),
     scoreRow,
     node('span', 'fj-total-score', player.xp !== undefined
@@ -43,10 +56,10 @@ function podiumPlayer(player, rank, arena, catalog) {
       : t('forja.arena.totalRings', '{count} anillos totales', { count: player.total || 0 })),
   );
   const gap = (arena.gaps || []).find((item) => item.toRank === rank);
-  if (gap) card.appendChild(node('span', 'fj-gap', rank === 2
+  if (gap) details.appendChild(node('span', 'fj-gap', rank === 2
     ? t('forja.arena.behindThrone', '{count} detrás del trono', { count: gap.value })
     : t('forja.arena.behindPrevious', '{count} detrás del puesto anterior', { count: gap.value })));
-  card.appendChild(node('div', 'fj-pedestal', `${rank}º`));
+  card.append(visual, details);
   return card;
 }
 
@@ -233,10 +246,10 @@ export function renderArena(root, arena = {}, privateData = {}, ctx = {}) {
   const panel = node('div', 'fj-arena');
   const banner = node('header', 'fj-arena-banner');
   const season = formatSeason(arena.season) || t('forja.arena.seasonUnknown', 'ACTUAL');
+  const month = season.replace(/\s+(?:de\s+)?\d{4}$/iu, '');
   banner.append(
-    node('h1', '', t('forja.arena.header', 'ARENA · TEMPORADA {month}', { month: String(season).toUpperCase() })),
-    node('p', '', t('forja.arena.seasonInfo', '{season} · termina en {days} días', {
-      season,
+    node('h1', '', t('forja.arena.header', 'ARENA · TEMPORADA {month}', { month: String(month).toUpperCase() })),
+    node('p', '', t('forja.arena.seasonInfo', 'termina en {days} días', {
       days: arena.season?.daysLeft ?? '—',
     })),
   );
