@@ -1,13 +1,43 @@
 import { helpBtn } from '../../ui/help.js';
 import { t } from '../../ui/i18n.js';
 import { icon } from '../../ui/icons.js';
-import { segmentedBar, tierInfo, xpProgress } from './ui/widgets.js';
-import { levelCode, levelName, node, staleLabel } from './view.js';
+import { heroInfo } from './catalog.js';
+import { xpProgress } from './ui/widgets.js';
+import { levelCode, levelName, node } from './view.js';
 
 const REFRESHING_POLL_BASE_MS = 5_000;
 const REFRESHING_POLL_CAP_MS = 60_000;
 const REFRESHING_POLL_MAX_ATTEMPTS = 10;
 let refreshingPoller = null;
+
+const PORTRAIT_X = Object.freeze({
+  enano: 0,
+  elfo: 66,
+  hobbit: 132,
+  mago: 198,
+  'orco-minero': 264,
+  uruk: 330,
+  'jinete-huargo': 396,
+  chaman: 462,
+});
+
+function pixelIcon(name, className = '') {
+  if (name === 'crown') {
+    const image = document.createElement('img');
+    image.className = `fj-ficha-icon fj-ficha-icon--crown${className ? ` ${className}` : ''}`;
+    image.src = '/img/forja/heroes/crown.png';
+    image.alt = '';
+    return image;
+  }
+  const visual = node('span', `fj-ficha-icon fj-ficha-icon--${name}${className ? ` ${className}` : ''}`);
+  visual.setAttribute('aria-hidden', 'true');
+  return visual;
+}
+
+function appendStatus(container, status) {
+  if (status.icon) container.appendChild(pixelIcon(status.icon, 'fj-status-icon'));
+  container.appendChild(document.createTextNode(status.text));
+}
 
 function refreshingPollDelay(attempt) {
   if (!Number.isInteger(attempt) || attempt < 0 || attempt >= REFRESHING_POLL_MAX_ATTEMPTS) return null;
@@ -96,20 +126,28 @@ function restartRefreshingPoller(el, actions) {
 }
 
 function throneTooltip(data) {
-  if (data?.refreshingTerminal) return t('forja.refreshing.terminal', 'No pudimos forjar tu ficha todavía. Reintentá.');
-  if (data?.refreshing) return t('forja.refreshing.tooltip', 'Estamos forjando tu ficha con el nuevo usuario de GitHub');
-  if (data?.configured === false) return t('forja.collapsed.tooltip.unconfigured', 'Forjá tu ficha y entrá a la arena');
+  if (data?.refreshingTerminal) return { text: t('forja.refreshing.terminal', 'No pudimos forjar tu ficha todavía. Reintentá.') };
+  if (data?.refreshing) return { text: t('forja.refreshing.tooltip', 'Estamos forjando tu ficha con el nuevo usuario de GitHub') };
+  if (data?.configured === false) return { text: t('forja.collapsed.tooltip.unconfigured', 'Forjá tu ficha y entrá a la arena') };
   const throne = data?.mission?.throne || {};
   if (throne.id === 'defend-throne' && throne.targetDisplayName) {
-    return t('forja.collapsed.tooltip.leader', 'El Ojo te observa… 👑 Seguís en el trono — {name} a {gap}', {
-      name: throne.targetDisplayName, gap: throne.gap || 0,
-    });
+    return {
+      icon: 'crown',
+      text: t('forja.collapsed.tooltip.leader', 'El Ojo te observa… Seguís en el trono — {name} a {gap}', {
+        name: throne.targetDisplayName, gap: throne.gap || 0,
+      }),
+    };
   }
-  if (throne.id === 'defend-throne') return t('forja.collapsed.tooltip.alone', 'El Ojo te observa… 👑 Seguís en el trono — sin retadores');
+  if (throne.id === 'defend-throne') {
+    return { icon: 'crown', text: t('forja.collapsed.tooltip.alone', 'El Ojo te observa… Seguís en el trono — sin retadores') };
+  }
   if (throne.id === 'reach-throne') {
-    return t('forja.collapsed.tooltip.challenger', 'El Ojo te observa… ⚔️ Estás a {gap} del trono', { gap: throne.gap || 0 });
+    return {
+      icon: 'duel',
+      text: t('forja.collapsed.tooltip.challenger', 'El Ojo te observa… Estás a {gap} del trono', { gap: throne.gap || 0 }),
+    };
   }
-  return t('forja.collapsed.tooltip.configured', 'El Ojo te observa… tu ficha arde en la arena');
+  return { icon: 'fire', text: t('forja.collapsed.tooltip.configured', 'El Ojo te observa… tu ficha arde en la arena') };
 }
 
 function collapsedVisual(data) {
@@ -150,7 +188,8 @@ function collapsedVisual(data) {
   return {
     visual,
     mode: 'hammer',
-    chip: `${levelCode(data?.level)} · ${Number(data?.season?.count ?? data?.seasonCount) || 0}🔥`,
+    chip: `${levelCode(data?.level)} · ${Number(data?.season?.count ?? data?.seasonCount) || 0}`,
+    chipIcon: 'fire',
   };
 }
 
@@ -158,7 +197,7 @@ function header(el, state, actions, panelId) {
   const open = Boolean(state.open);
   const data = state.data;
   const collapsed = collapsedVisual(data);
-  const tooltipText = throneTooltip(data);
+  const tooltipStatus = throneTooltip(data);
   const tooltipId = 'fj-sidebar-tooltip';
   const head = node('header', `sec-head fj-head${open ? ' fj-head--open' : ''}`);
   const toggle = node('button', `fj-head-main fj-head--toggle${open ? '' : ` fj-collapsed-row fj-collapsed-row--${collapsed.mode}`}`);
@@ -179,92 +218,94 @@ function header(el, state, actions, panelId) {
   toggle.append(chevron, brand);
   if (!open) {
     collapsed.visual.setAttribute('aria-hidden', 'true');
-    const chip = node('span', 'fj-collapsed-chip', collapsed.chip);
+    const chip = node('span', 'fj-collapsed-chip');
+    if (collapsed.chipIcon) chip.appendChild(pixelIcon(collapsed.chipIcon));
+    chip.appendChild(document.createTextNode(collapsed.chip));
     toggle.append(collapsed.visual, chip);
   }
   const help = node('span');
   help.innerHTML = helpBtn('forja');
-  const tooltip = node('span', 'fj-head-tooltip', tooltipText);
+  const tooltip = node('span', 'fj-head-tooltip');
+  appendStatus(tooltip, tooltipStatus);
   tooltip.id = tooltipId;
   tooltip.setAttribute('role', 'tooltip');
   head.append(toggle, help.firstElementChild, tooltip);
   toggle.addEventListener('click', () => actions.onToggle(!open));
   el.appendChild(head);
-  return tooltipText;
 }
 
 function renderLoading(el) {
-  const box = node('div', 'cwc-loading fj-loading');
+  const box = node('div', 'cwc-loading fj-sidebar-state fj-loading');
   box.append(node('span', 'cwc-spinner'), document.createTextNode(t('forja.loading', 'Calentando la fragua…')));
   el.appendChild(box);
 }
 
 function renderConfigured(el, data, onOpen) {
-  const card = node('div', 'fj-ficha');
-  const player = node('div', 'fj-ficha-player');
-  const emblemWrap = node('div', 'fj-emblem-wrap');
-  const emblem = document.createElement('img');
-  emblem.className = 'fj-emblem';
-  emblem.src = '/img/forja/yunque.svg';
-  emblem.alt = t('forja.emblemAlt', 'Yunque y martillo con un anillo al rojo vivo');
-  emblemWrap.append(emblem, node('span', 'fj-level-tag', levelCode(data.level)));
-
-  const copy = node('div', 'fj-ficha-copy');
-  copy.append(
-    node('div', 'fj-kicker', t('forja.ficha.active', 'Personaje activo')),
-    node('div', 'fj-character-name', levelName(data.level)),
+  const character = heroInfo(data.character?.id);
+  const portraitX = character ? PORTRAIT_X[character.id] : null;
+  const heroName = character?.name || levelName(data.level);
+  const progress = xpProgress(data) || { current: 0, maximum: 1 };
+  const currentXp = Math.max(0, Number(progress.current) || 0);
+  const maximumXp = Math.max(1, Number(progress.maximum) || 1);
+  const level = Math.max(1, Number(data.level?.number) || 1);
+  const summary = t(
+    'forja.ficha.openSummaryAria',
+    'Abrir La Forja — {hero}, NV{level}, {xp}/{max} XP',
+    { hero: heroName, level, xp: currentXp, max: maximumXp },
   );
-  const chips = node('div', 'fj-ficha-chips');
-  chips.append(
-    node('span', 'fj-chip', t('forja.ficha.rank', 'Corona #{rank}', { rank: data.rank || '—' })),
-    node('span', 'fj-chip', t('forja.ficha.season', '{count} temporada', { count: data.season?.count ?? data.seasonCount ?? 0 })),
-  );
-  if (Array.isArray(data.achievements)) {
-    const held = data.achievements.filter((achievement) => tierInfo(achievement).index >= 0).length;
-    chips.children[0].after(node('span', 'fj-chip', t('forja.ficha.achievements', '{held}/{total} logros', {
-      held, total: data.achievements.length,
-    })));
-  }
-  copy.appendChild(chips);
-  player.append(emblemWrap, copy);
+  const card = node('button', 'fj-ficha-line fj-enter');
+  card.type = 'button';
+  card.setAttribute('aria-label', summary);
+  card.title = summary;
 
-  const progress = xpProgress(data);
-  let xp = null;
-  if (progress) {
-    xp = node('div', 'fj-xp-block');
-    const xpLabel = node('div', 'fj-xp-label');
-    xpLabel.append(node('span', '', t('forja.ficha.xp', 'XP')), node('strong', '', progress.label || `${progress.current}/${progress.maximum}`));
-    const track = segmentedBar({
-      current: progress.current, maximum: progress.maximum, segments: 10, className: 'fj-xp', cssFill: true,
-    });
-    xp.append(xpLabel, track);
+  const portrait = node('span', 'fj-line-portrait');
+  portrait.setAttribute('aria-hidden', 'true');
+  if (Number.isInteger(portraitX)) {
+    portrait.style.setProperty('--fj-portrait-x', `${-portraitX / 2}px`);
+  } else {
+    const emblem = document.createElement('img');
+    portrait.classList.add('fj-line-portrait--fallback');
+    emblem.src = '/img/forja/yunque-mini.svg';
+    emblem.alt = '';
+    portrait.appendChild(emblem);
   }
 
-  const enter = node('button', 'btn fj-enter', t('forja.ficha.enter', 'Entrar a la Forja'));
-  enter.type = 'button';
-  enter.setAttribute('aria-label', t('forja.ficha.openAria', 'Abrir La Forja'));
-  enter.addEventListener('click', onOpen);
-  card.append(player);
-  if (xp) card.appendChild(xp);
-  card.appendChild(enter);
-  if (data.stale) card.appendChild(node('div', 'fj-stale', staleLabel(data)));
+  const copy = node('span', 'fj-line-copy');
+  copy.appendChild(node('span', 'fj-line-name', heroName));
+  const track = node('span', 'fj-line-xp');
+  track.setAttribute('aria-hidden', 'true');
+  const fill = node('span', 'fj-line-xp-fill');
+  fill.style.width = `${Math.min(100, currentXp / maximumXp * 100)}%`;
+  track.appendChild(fill);
+  copy.appendChild(track);
+
+  const end = node('span', 'fj-line-end');
+  end.append(
+    node('span', 'fj-line-level', levelCode(data.level)),
+    node('span', 'fj-line-chevron', '›'),
+  );
+  end.setAttribute('aria-hidden', 'true');
+  card.append(portrait, copy, end);
+  card.addEventListener('click', onOpen);
   el.appendChild(card);
 }
 
 function renderUnconfigured(el, data, onConfigure) {
-  const card = node('div', 'fj-ficha fj-ficha--empty');
+  const card = node('div', 'fj-sidebar-state fj-unconfigured');
   const emblem = document.createElement('img');
-  emblem.className = 'fj-emblem fj-emblem--empty';
-  emblem.src = '/img/forja/yunque.svg';
+  emblem.className = 'fj-state-anvil';
+  emblem.src = '/img/forja/yunque-mini.svg';
   emblem.alt = '';
-  const copy = node('div', 'fj-empty-copy');
+  const hint = data?.invalidLogin
+    ? t('forja.configure.invalidExisting', 'Tu usuario de GitHub no es válido, corregilo.')
+    : t('forja.configure.hint', 'Vinculá tu usuario de GitHub y convertí tus merges en historia.');
+  const copy = node('span', 'fj-state-copy');
   copy.append(
     node('strong', '', t('forja.configure.title', 'Forjá tu ficha')),
-    node('span', '', data?.invalidLogin
-      ? t('forja.configure.invalidExisting', 'Tu usuario de GitHub no es válido, corregilo.')
-      : t('forja.configure.hint', 'Vinculá tu usuario de GitHub y convertí tus merges en historia.')),
+    node('span', '', hint),
   );
-  const button = node('button', 'btn fj-enter', t('forja.configure.action', 'Forjar mi ficha'));
+  card.title = hint;
+  const button = node('button', 'btn fj-enter fj-state-action', t('forja.configure.action', 'Forjar'));
   button.type = 'button';
   button.addEventListener('click', onConfigure);
   card.append(emblem, copy, button);
@@ -272,25 +313,28 @@ function renderUnconfigured(el, data, onConfigure) {
 }
 
 function renderRefreshing(el) {
-  const box = node('div', 'cwc-loading fj-loading');
+  const detail = t(
+    'forja.refreshing.detail',
+    'Estamos trayendo tu historia con el nuevo usuario de GitHub.',
+  );
+  const box = node('div', 'cwc-loading fj-sidebar-state fj-loading');
+  box.title = detail;
   box.append(
     node('span', 'cwc-spinner'),
     document.createTextNode(t('forja.refreshing.title', 'Forjando tu ficha…')),
   );
-  box.appendChild(node('span', '', t(
-    'forja.refreshing.detail',
-    'Estamos trayendo tu historia con el nuevo usuario de GitHub.',
-  )));
   el.appendChild(box);
 }
 
 function renderRefreshingTerminal(el, onRetry) {
-  const box = node('div', 'fj-error');
-  box.appendChild(node('span', '', t(
+  const message = t(
     'forja.refreshing.terminal',
     'No pudimos forjar tu ficha todavía. Reintentá.',
-  )));
-  const retry = node('button', 'btn-ghost btn--sm', t('forja.refreshing.retry', 'Reintentar'));
+  );
+  const box = node('div', 'fj-sidebar-state fj-error');
+  box.title = message;
+  box.appendChild(node('span', 'fj-state-message', message));
+  const retry = node('button', 'btn-ghost btn--sm fj-state-action', t('forja.refreshing.retry', 'Reintentar'));
   retry.type = 'button';
   retry.addEventListener('click', onRetry);
   box.appendChild(retry);
@@ -298,12 +342,12 @@ function renderRefreshingTerminal(el, onRetry) {
 }
 
 function renderError(el, error, onRetry) {
-  const box = node('div', 'fj-error');
-  box.append(
-    node('strong', '', t('forja.error.title', 'La fragua se enfrió')),
-    node('span', '', error?.message || t('forja.error.load', 'No pudimos cargar tu ficha.')),
-  );
-  const retry = node('button', 'btn-ghost btn--sm', t('forja.error.retry', 'Reintentar'));
+  const title = t('forja.error.title', 'La fragua se enfrió');
+  const message = error?.message || t('forja.error.load', 'No pudimos cargar tu ficha.');
+  const box = node('div', 'fj-sidebar-state fj-error');
+  box.title = `${title}: ${message}`;
+  box.appendChild(node('strong', 'fj-state-message', title));
+  const retry = node('button', 'btn-ghost btn--sm fj-state-action', t('forja.error.retry', 'Reintentar'));
   retry.type = 'button';
   retry.addEventListener('click', onRetry);
   box.appendChild(retry);
@@ -321,13 +365,12 @@ export function renderFicha(el, state, actions) {
     : state;
   el.textContent = '';
   const panelId = 'fj-sidebar-panel';
-  const context = header(el, renderState, actions, panelId);
+  header(el, renderState, actions, panelId);
   const panel = node('div', 'fj-sidebar-panel');
   panel.id = panelId;
   panel.hidden = !renderState.open;
   el.appendChild(panel);
   if (!renderState.open) return;
-  panel.appendChild(node('p', 'fj-expanded-context', context));
   if (renderState.loading) renderLoading(panel);
   else if (renderState.error) renderError(panel, renderState.error, actions.onRetry);
   else if (refreshingTerminal) {
