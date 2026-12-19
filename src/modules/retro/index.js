@@ -49,7 +49,7 @@ import {
   listLessons, getLesson, setStatus, deleteLesson, listActivity, markPromoted, revertPromotion,
   mergeLessons, upsertLesson, setDestination, MC_ID_RE,
 } from './store.js';
-import { PROMOTE_TARGETS, promote, applicableTargetsFor, targetBlockReason } from './promote-shared.js';
+import { PROMOTE_TARGETS, promote, applicableTargetsFor, targetBlockReason, findSimilarLesson } from './promote-shared.js';
 import {
   readCurationJob, writeCurationJob, isFreshRunning as isCurateRunning,
   jobResult as curationResult, spawnRetroCurateRunner,
@@ -671,6 +671,17 @@ export default {
         // legítima con `match` a mano se rechazaba antes de llegar al destino.
         const blocked = targetBlockReason(target, l, req.body?.match, scope);
         if (blocked) return res.status(400).json({ error: `No se puede adoptar como ${target}: ${blocked}` });
+        if (target === 'claude-md') {
+          const { lessons } = await listLessons(ctx);
+          const candidates = lessons.filter((candidate) => candidate.project === l.project
+            && candidate.status === 'promovida' && candidate.promotedTo === 'claude-md');
+          const existing = findSimilarLesson(l, candidates);
+          if (existing) {
+            const merged = await mergeLessons(existing.id, [l.id], ctx);
+            await promote(l.project, 'claude-md', merged, { scope }, ctx);
+            return res.json({ lesson: merged, mergedInto: existing.id });
+          }
+        }
         // Marcar primero (snapshot Fase 6) → así claude-md la incluye al render.
         // Si escribir el destino falla DESPUÉS de marcar, revertimos el estado y
         // todo el snapshot de promoción para que el reintento parta limpio.

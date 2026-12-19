@@ -364,6 +364,119 @@ function checkCert() {
   }
 }
 
+// Detecta el camino degradado que dejó a ZeroTier ligado a un ifindex muerto
+// y usando relay TCP (console:BUG-4078); el watchdog de sistema hace la reparación.
+async function checkZeroTier() {
+  const id = 'zerotier';
+  const label = 'ZeroTier (camino de red)';
+  const active = await run('systemctl', ['is-active', 'zerotier-one']);
+  if (active.out !== 'active') {
+    return { id, label, status: 'fail', detail: 'zerotier-one no está activo' };
+  }
+
+  let ztUid = null;
+  try {
+    const entry = fss.readFileSync('/etc/passwd', 'utf8')
+      .split('\n')
+      .find((line) => line.startsWith('zerotier-one:'));
+    const candidate = entry?.split(':')[2];
+    if (/^\d+$/.test(candidate || '')) ztUid = candidate;
+  } catch { /* la falta de uid se informa en el detalle */ }
+  const uidNotice = ztUid === null
+    ? 'no pude resolver el uid de zerotier-one; inspección de sockets sin filtro de uid'
+    : '';
+  const belongsToZeroTier = (line) => (
+    ztUid === null || new RegExp(`(?:^|\\s)uid:${ztUid}(?=\\s|$)`).test(line)
+  );
+  const addressFields = (line) => line
+    .trim()
+    .split(/\s+/)
+    .filter((field) => /:(?:\d+|\*)$/.test(field) && !field.startsWith('uid:'));
+
+  const problems = [];
+  const udpDevices = new Set();
+  let deadBind = false;
+  const udp = await run('ss', ['-H', '-lune']);
+  if (udp.err) {
+    problems.push('no pude inspeccionar los sockets UDP de ZeroTier');
+  } else {
+    for (const line of udp.out.split('\n').filter(Boolean).filter(belongsToZeroTier)) {
+      const local = addressFields(line)[0] || '';
+      const scoped = local.match(/%([^:%\s]+):(?:\d+|\*)$/);
+      if (!scoped) continue;
+      const device = scoped[1];
+      udpDevices.add(device);
+      if (!fss.existsSync(path.join('/sys/class/net', device))) {
+        deadBind = true;
+        problems.push(`socket UDP atado a una interfaz inexistente (%${device})`);
+      }
+    }
+  }
+
+  let tcpRelay = false;
+  const tcp = await run('ss', ['-H', '-tne', 'state', 'established']);
+  if (tcp.err) {
+    problems.push('no pude inspeccionar las conexiones TCP de ZeroTier');
+  } else {
+    for (const line of tcp.out.split('\n').filter(Boolean).filter(belongsToZeroTier)) {
+      const remote = addressFields(line)[1] || '';
+      if (/:443$/.test(remote)) {
+        tcpRelay = true;
+        problems.push('usando el relay TCP de ZeroTier (lento)');
+        break;
+      }
+    }
+  }
+
+  const timer = await run('systemctl', ['is-active', 'zerotier-watchdog.timer']);
+  const watchdogActive = timer.out === 'active';
+  let watchdogState = null;
+  if (!watchdogActive) {
+    problems.push('watchdog no instalado — sudo bin/install-zerotier-watchdog.sh');
+  } else {
+    try {
+      const parsed = JSON.parse(fss.readFileSync('/run/zerotier-watchdog/state.json', 'utf8'));
+      if (parsed && typeof parsed === 'object') watchdogState = parsed;
+    } catch { /* puede no haber corrido todavía o el estado estar regenerándose */ }
+    const stateTs = Number(watchdogState?.ts);
+    if (Number.isFinite(stateTs) && stateTs > 0) {
+      const staleSeconds = Date.now() / 1000 - stateTs;
+      const staleMinutes = Math.floor(staleSeconds / 60);
+      if (staleSeconds > 300) problems.push(`el watchdog no reporta desde hace ${staleMinutes} min`);
+    }
+  }
+
+  if (uidNotice) problems.push(uidNotice);
+  if (problems.length) {
+    const repair = deadBind || tcpRelay
+      ? watchdogActive
+        ? ' — el watchdog lo repara solo'
+        : ' — reparalo con sudo systemctl restart zerotier-one'
+      : '';
+    return { id, label, status: 'warn', detail: `${problems.join(' · ')}${repair}` };
+  }
+
+  let lastRepair = 'nunca';
+  const lastRestart = Number(watchdogState?.lastRestart);
+  if (Number.isFinite(lastRestart) && lastRestart > 0) {
+    const minutes = Math.max(0, Math.floor((Date.now() / 1000 - lastRestart) / 60));
+    let elapsed = `${minutes} min`;
+    if (minutes >= 1440) elapsed = `${Math.floor(minutes / 1440)} días`;
+    else if (minutes >= 60) elapsed = `${Math.floor(minutes / 60)} h`;
+    const reason = typeof watchdogState?.lastRestartReason === 'string'
+      ? watchdogState.lastRestartReason
+      : 'motivo desconocido';
+    lastRepair = `hace ${elapsed} (${reason})`;
+  }
+  const devices = udpDevices.size ? [...udpDevices].join(', ') : 'sin interfaz declarada';
+  return {
+    id,
+    label,
+    status: 'ok',
+    detail: `conexión directa (UDP en ${devices}) · watchdog activo · último auto-reparo: ${lastRepair}`,
+  };
+}
+
 async function checkGit() {
   const branch = await run('git', ['-C', ROOT, 'rev-parse', '--abbrev-ref', 'HEAD']);
   if (branch.err) return { id: 'git', label: 'Git', status: 'warn', detail: 'el proyecto no es un repo git' };
@@ -1579,6 +1692,7 @@ async function runChecks() {
     safeCheck('observer', checkObserver),
     safeCheck('claude-cred', checkClaudeCred),
     safeCheck('cert', checkCert),
+    safeCheck('zerotier', checkZeroTier),
     safeCheck('git', checkGit),
     safeCheck('syntax', checkSyntax),
     safeCheck('disk', checkDisk),

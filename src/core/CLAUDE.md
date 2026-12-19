@@ -43,8 +43,10 @@ se acepta por confianza, como la Ley 5 de Aduana, sin recortar Bash ni
 tls(CA local de 10 años con nameConstraints para ZeroTier y localhost,
 instalable en /consola-ca.crt; hoja de 397 días renovada al arrancar si faltan
 menos de 30 días, cadena hoja + CA; v3 migra con backups y sólo cambia la CA
-si falta, cambia la IP o la versión; claves 0600) ·
-zerotier · tmux(validación) ·
+si falta, cambia la IP o la versión; claves 0600. server.js levanta el listener
+LAN con CA propia en certs/lan/ vía ensureCert(ip, { dir })) ·
+zerotier(findLanIp(iface) + isPrivateIPv4: LAN opt-in por CWC_LAN_IFACE,
+solo RFC1918) · tmux(validación) ·
 trash(papelera POR ROOT/DUEÑO, sin `config`: `moveToTrash(root, absPath,
 originalRel, owner)` · `listTrash(root, {owner, all})` ·
 `restoreFromTrash(root, id, assertContainerSafe, {owner, all})` ·

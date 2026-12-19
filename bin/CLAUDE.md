@@ -1211,6 +1211,10 @@ ajenas incluidas las del observador; filtran las propias por marca
 `cwc-bus.js`). OJO: los hooks se capturan al INICIAR claude — las
 sesiones ya abiertas no toman el interfono hasta reiniciar claude
 adentro (mismo gotcha que el observador)
+### bin/install-zerotier-watchdog.sh + bin/uninstall-zerotier-watchdog.sh  instalan/quitan el watchdog de sistema de ZeroTier
+requieren sudo y copian el ejecutable a `/usr/local/sbin` junto con sus units
+en `/etc/systemd/system`. La copia root-owned es deliberada, nunca un symlink:
+el timer no puede ejecutar como root código editable desde el repo.
 ### bin/install-pelota.js + bin/uninstall-pelota.js  instalan/quitan el hook "🎾 La pelota"
 en ~/.claude/settings.json (UserPromptSubmit con echo puro, marca
 `cwc-pelota`; aditivo/reversible/idempotente, patrón

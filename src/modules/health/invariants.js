@@ -128,7 +128,7 @@ export const SEED_INVARIANTS = [
   },
   {
     match: /src\/server\.js$|src\/core\/zerotier\.js$/,
-    text: 'BIND EXCLUSIVO: el server escucha SOLO en la IP ZeroTier (core/zerotier.js). Jamás 0.0.0.0 ni 127.0.0.1 como address de listen.',
+    text: 'BIND ACOTADO: el server escucha en la IP ZeroTier (core/zerotier.js) y, SOLO si CWC_LAN_IFACE está seteada, además en la IPv4 PRIVADA (RFC1918) de esa interfaz (findLanIp), con su CA propia en certs/lan/. Jamás 0.0.0.0, 127.0.0.1 ni :: como address de listen; Modo Cabina queda solo en ZeroTier.',
   },
   {
     // discoverUnits agrupa el frontend por JS; main.js ancla este guard global

@@ -89,6 +89,10 @@
   **`claude-cred`** (`console:BUG-2438`, 0 tokens): vigila que la credencial
   OAuth del host conserve un accessToken o refreshToken utilizable; existe porque
   el 2026-07-31 apareció vaciada y ningún check lo detectaba hasta que ningún chat abría.
+  **`zerotier`** (`console:BUG-4078`, 0 tokens): confirma que `zerotier-one`
+  esté activo, detecta sockets UDP ligados a interfaces inexistentes y el relay
+  TCP por :443, y verifica que el timer de sistema `zerotier-watchdog` reporte
+  estado fresco. No usa root ni rehabilita el WiFi excluido por BUG-4076.
   **`sponsored-usage`** (informativo, 0 tokens): para cada usuario patrocinado
   mide el costo del día en hora de Bogotá reusando `buildSummary()` del módulo
   tokens. Avisa desde USD 10 por defecto, configurable con

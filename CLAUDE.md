@@ -8,8 +8,14 @@ código.
 
 ## Reglas duras (NUNCA violarlas)
 
-1. **Bind EXCLUSIVO a la IP ZeroTier.** Jamás `0.0.0.0` ni `127.0.0.1` como
-   listen del server. La detección vive en `src/core/zerotier.js`.
+1. **Bind ACOTADO: ZeroTier + LAN opcional por interfaz.** Jamás `0.0.0.0`,
+   `127.0.0.1` ni `::` como listen del server. La IP ZeroTier se detecta en
+   `src/core/zerotier.js`; la LAN es OPT-IN con `CWC_LAN_IFACE` (`findLanIp`
+   solo acepta IPv4 privada RFC1918) y lleva CA propia en `certs/lan/`
+   (descarga `/consola-ca-lan.crt`). Enmienda aprobada por Niko 2026-12-02:
+   riesgo aceptado — con la LAN prendida, todo equipo de esa red llega al login
+   (único control: auth + throttle de login); el puerto se abre a mano en `ufw`.
+   Modo Cabina y los entornos efímeros de Tolkien siguen SOLO en ZeroTier.
 2. **Resiliencia:** ninguna operación en curso puede quedar atada al ciclo de
    vida del proceso Node. Terminales → tmux (socket `cwc`); vistas TUI de conversaciones
    → tmux oculta (`cwct-`); **todo lo que corre en el tiempo** (motores de chat,
@@ -33,7 +39,10 @@ código.
    instala el comando `~/.claude/commands/btw.md`, SOLO vía
    `bin/install-interfono.js` / `bin/uninstall-interfono.js` (aditivo y
    reversible como el observer: preserva las entradas ajenas, filtra las
-   propias por la marca `cwc-bus.js`). Excepción deliberada adicional: el módulo
+   propias por la marca `cwc-bus.js`). El watchdog de ZeroTier es otra excepción
+   acotada: copia `/usr/local/sbin/zerotier-watchdog` y sus units en
+   `/etc/systemd/system`, SOLO a mano con
+   `sudo bin/install-zerotier-watchdog.sh`. Excepción deliberada adicional: el módulo
    `projects` (pestaña "Proyectos" del menú Sistema) lee y ESCRIBE a
    propósito el `CLAUDE.md` y las memorias (`~/.claude/projects/<dir
    codificado>/memory/*.md`) de CADA proyecto de su registro — Tolkien
@@ -222,7 +231,7 @@ Las 4 familias están blindadas como invariantes en `src/modules/health/invarian
 
 ## NO MODIFICAR (generado o estado de runtime)
 
-**En el repo:** `node_modules/`, `package-lock.json` (solo vía npm) · `certs/` (CA local + hoja TLS autogeneradas) · `users.json`, `sessions.json` (auth, perms 600), `recents.json`, `titles.json`, `session-owners.json` (dueño de cada sesión tmux, para la rehidratación multi-tenant) · `.env` (config del usuario — solo el usuario).
+**En el repo:** `node_modules/`, `package-lock.json` (solo vía npm) · `certs/` (CA local + hoja TLS autogeneradas; incluye `certs/lan/`) · `users.json`, `sessions.json` (auth, perms 600), `recents.json`, `titles.json`, `session-owners.json` (dueño de cada sesión tmux, para la rehidratación multi-tenant) · `.env` (config del usuario — solo el usuario).
 
 **Fuera del repo:** `~/.cwc-data/` (estado de runtime de TODOS los módulos: chats, cachés, jobs de runners, snapshots, locks y logs) · `~/.cwc-backups/` · `~/.cwc-trash/` · `~/.cwc-state/` (observador — OJO: `claude-state.js` PODA todo `.json` de ahí sin `ts` fresco; nunca guardes ahí nada ajeno al observador).
 
@@ -469,6 +478,9 @@ docs/                       estandar-documental.md · frontend-modules.md · INS
   inerte.
 - NO usar `pkill -f src/server.js` (el patrón mata al propio shell). Reiniciar
   SIEMPRE con `systemctl --user restart claude-web-console`.
+- Si ZeroTier anda lento o intermitente pero la LAN está bien, mirar
+  `ss -lunpe | grep 9993`: un `%ifN` suele ser un ifindex muerto; comprobar
+  también el relay TCP :443. Lo repara el watchdog; ver `docs/runbook-zerotier-watchdog.md`.
 - NO usar `git checkout -- <archivo>` para limpiar una PRUEBA sobre archivos
   que otras sesiones editan en vivo (CLAUDE.md, código): puede haber cambios
   sin commitear ajenos y el checkout los descarta TODOS (pasó: se perdió una
@@ -547,7 +559,7 @@ docs/                       estandar-documental.md · frontend-modules.md · INS
 
 Detalle completo: `src/modules/health/CLAUDE.md` (se carga solo al tocar el módulo).
 
-- **Chequeos rápidos** (`GET /api/health/checks`, 0 tokens): systemd + `KillMode=process`, recursos (cgroup + heap), tmux del socket `cwc`, runners de chat, observador, credencial OAuth del host (`claude-cred`), TLS, git, sintaxis de todo `src/` y `bin/`, disco, datos de runtime, espejo de contexto a Tolkien, backbone de Pad, facetas (una unidad sin clase declarada o código de `src/` fuera del radar salta acá), cruces entre mundos (`cross-world`), leyes del grafo de Pad (`pad-grafo`) y grafo del pozo común (`pozo-grafo`).
+- **Chequeos rápidos** (`GET /api/health/checks`, 0 tokens): systemd + `KillMode=process`, recursos (cgroup + heap), tmux del socket `cwc`, runners de chat, observador, credencial OAuth del host (`claude-cred`), TLS, camino de red y watchdog de ZeroTier (`zerotier`), git, sintaxis de todo `src/` y `bin/`, disco, datos de runtime, espejo de contexto a Tolkien, backbone de Pad, facetas (una unidad sin clase declarada o código de `src/` fuera del radar salta acá), cruces entre mundos (`cross-world`), leyes del grafo de Pad (`pad-grafo`) y grafo del pozo común (`pozo-grafo`).
 - **Escaneo de Salud unificado** (UN botón, CONSUME TOKENS): corre Revisión + Optimización + Coherencia bajo un pool adaptativo compartido, en el orquestador desacoplado `bin/cwc-health-scan-runner.js`. Incremental por fingerprint de contenido; el modo `full` ignora las cachés. Cruza cada hallazgo contra los BUGs de Pad (🆕 nuevo · 🔗 rastreado · ⚠️ regresión).
 - **Auto-fix** (`bin/cwc-healthfix-runner.js`): la ÚNICA corrida que escribe código sin supervisión — excepción documentada de la regla 6. Allowlist `fixToolAllowed` (Read/Grep/Glob/Edit/Write + Bash SOLO `node --check`); NUNCA reinicia el servicio. Los hallazgos CRÍTICOS (server/bind, auth, config, TLS, registry, blindaje read-only headless, runners) NO se auto-resuelven: el gate los rechaza en el BACKEND, no solo en la UI.
 - Nada se auto-aplica: propuestas de Optimización/Coherencia e invariantes aprendidos requieren aprobación humana explícita.

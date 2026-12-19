@@ -53,6 +53,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
 const MEMORY_NOTE = 'mejora-continua.md';
 export const MARK_START = '<!-- cwc:mejora-continua:start -->';
 export const MARK_END = '<!-- cwc:mejora-continua:end -->';
+const CLAUDE_MD_MAX_LESSONS = 30;
 
 // CONVE-1257 del Pad / regla dura 11: todo ítem nace enlazado a su sol.
 // Este guard existe porque los soles ARQUI-* de BUG-1878 solo viven en `console`.
@@ -149,6 +150,48 @@ function sanitizeLessonForTolkien(text, lessonTitles) {
   });
 }
 
+export function lessonGist(body) {
+  const text = String(body || '');
+  const marker = '**Lección:**';
+  const markerAt = text.indexOf(marker);
+  const gist = markerAt < 0
+    ? text
+    : text.slice(markerAt + marker.length).split(/\r?\n[ \t]*\r?\n\s*\*\*/, 1)[0];
+  return gist.replace(/\s+/g, ' ').trim();
+}
+
+const LESSON_STOPWORDS = new Set([
+  'de', 'la', 'el', 'en', 'y', 'a', 'que', 'los', 'las', 'un', 'una',
+  'por', 'para', 'con', 'no', 'se', 'del', 'al', 'lo', 'como', 'antes',
+  'si', 'su', 'es', 'o', 'tras', 'sobre', 'todos',
+]);
+
+function lessonTokens(lesson) {
+  const text = `${lesson.title || ''} ${lessonGist(lesson.body)}`
+    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ');
+  return new Set(text.split(/\s+/).filter((token) => token.length >= 3 && !LESSON_STOPWORDS.has(token)));
+}
+
+export function findSimilarLesson(lesson, candidates, threshold = 0.5) {
+  const tokens = lessonTokens(lesson);
+  let best = null;
+  let bestScore = -1;
+  for (const candidate of candidates) {
+    if (candidate.id === lesson.id) continue;
+    if (lesson.fingerprint && candidate.fingerprint === lesson.fingerprint) return candidate;
+    const otherTokens = lessonTokens(candidate);
+    const intersection = [...tokens].filter((token) => otherTokens.has(token)).length;
+    const union = tokens.size + otherTokens.size - intersection;
+    const score = union ? intersection / union : 0;
+    if (score >= threshold && score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 export function renderManagedBlock(lessons, allLessons = lessons) {
   const lessonTitles = new Map(
     allLessons.map((lesson) => {
@@ -160,14 +203,23 @@ export function renderManagedBlock(lessons, allLessons = lessons) {
   const orderedLessons = [...lessons].sort((a, b) => {
     const aNumber = Number(String(a.id).match(/^MC-(\d+)$/)?.[1]);
     const bNumber = Number(String(b.id).match(/^MC-(\d+)$/)?.[1]);
-    return (aNumber - bNumber) || String(a.id).localeCompare(String(b.id));
-  });
+    return ((Number(b.recurrence) || 1) - (Number(a.recurrence) || 1))
+      || ((Number(b.promotedAt) || 0) - (Number(a.promotedAt) || 0))
+      || (aNumber - bNumber) || String(a.id).localeCompare(String(b.id));
+  }).slice(0, CLAUDE_MD_MAX_LESSONS);
   // Confianza, recurrencia y fechas siguen en Pad, la fuente canónica. No se
   // reflejan aquí porque mutan solas e invalidan el caché del preámbulo.
   const body = orderedLessons.length
-    ? orderedLessons.map((l) => `### ${sanitizeLessonForTolkien(l.title, lessonTitles)}\n_${l.category}_\n\n${sanitizeLessonForTolkien(l.body, lessonTitles)}`).join('\n\n')
+    ? orderedLessons.map((l) => {
+      const title = sanitizeLessonForTolkien(l.title, lessonTitles).replace(/\s+/g, ' ').trim();
+      const text = sanitizeLessonForTolkien(lessonGist(l.body), lessonTitles).replace(/\s+/g, ' ').trim();
+      const compact = text.length > 600 ? `${text.slice(0, 599)}…` : text;
+      return `- **${title}** — ${compact}`;
+    }).join('\n')
     : '_(sin lecciones promovidas todavía)_';
-  return `${MARK_START}\n## Mejora Continua (auto)\n<!-- Gestionado por el módulo Mejora Continua de Mi Consola. NO editar a mano DENTRO de los marcadores: se regenera al promover. Lo de AFUERA (Reglas duras, Convenciones, etc.) queda intacto. -->\n\n${body}\n${MARK_END}`;
+  const omitted = lessons.length - orderedLessons.length;
+  const footer = omitted ? `\n\n_(+${omitted} lecciones con menos recurrencia quedan solo en Pad.)_` : '';
+  return `${MARK_START}\n## Mejora Continua (auto)\n<!-- Gestionado por el módulo Mejora Continua de Mi Consola. NO editar a mano DENTRO de los marcadores: se regenera al promover. Lo de AFUERA (Reglas duras, Convenciones, etc.) queda intacto. -->\nLecciones curadas (las ${orderedLessons.length} más recurrentes). El registro completo vive en Pad, colección \`mejora-continua\`: buscá ahí con pad_search si el tema no aparece.\n\n${body}${footer}\n${MARK_END}`;
 }
 
 async function promoteToClaudeMd(project, ctx = null, scope = null) {

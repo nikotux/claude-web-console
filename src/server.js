@@ -2,18 +2,18 @@
 //
 // Secuencia de arranque:
 //   1) Espera la interfaz ZeroTier (no crashea si aún no levantó).
-//   2) Bind EXCLUSIVO a la IP ZeroTier (nunca 0.0.0.0).
+//   2) Bind a ZeroTier y, si se configuró, a una IPv4 LAN privada.
 //   3) Login por token + rutas de API protegidas + WebSocket con auth.
 //   4) Monta los módulos vía el registry.
 import express from 'express';
 import compression from 'compression';
 import { execSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './core/config.js';
-import { waitForZeroTier } from './core/zerotier.js';
+import { findLanIp, waitForZeroTier } from './core/zerotier.js';
 import { ensureCert, caCertPath } from './core/tls.js';
 import {
   isAuthenticated, isAdmin, principalOf, tokenMatches, COOKIE_NAME,
@@ -68,6 +68,7 @@ function clearFails(ip) { loginFails.delete(ip); }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const LAN_CERT_DIR = path.join(__dirname, '..', 'certs', 'lan');
 
 // BUILD_ID: identidad de la versión desplegada. Se usa para invalidar el
 // caché del Service Worker en cada deploy (git pull in-place conserva los
@@ -107,6 +108,14 @@ const INDEX_HTML = (() => {
 async function main() {
   const { ip, iface } = await waitForZeroTier(config.ztIface);
   console.log(`[server] Interfaz ZeroTier lista: ${iface} -> ${ip}`);
+  let lan = config.lanIface ? findLanIp(config.lanIface) : null;
+  if (config.lanIface && !lan) {
+    console.warn(
+      `[server] CWC_LAN_IFACE=${config.lanIface} sin IPv4 privada: `
+        + 'se sigue solo con ZeroTier.',
+    );
+  }
+  if (lan?.ip === ip) lan = null;
 
   const cabinaPortIsValid = Number.isInteger(config.cabinaPort)
     && config.cabinaPort >= 1
@@ -234,6 +243,13 @@ async function main() {
     res.setHeader('Content-Type', 'application/x-x509-ca-cert');
     res.setHeader('Content-Disposition', 'attachment; filename="claude-web-console-ca.crt"');
     res.sendFile(caCertPath());
+  });
+  app.get('/consola-ca-lan.crt', (req, res) => {
+    const certPath = caCertPath(LAN_CERT_DIR);
+    if (!lan || !existsSync(certPath)) return res.sendStatus(404);
+    res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+    res.setHeader('Content-Disposition', 'attachment; filename="claude-web-console-lan-ca.crt"');
+    return res.sendFile(certPath);
   });
 
   // Onboarding PÚBLICO (SP7): un usuario nuevo no tiene cuenta — estos endpoints
@@ -404,9 +420,22 @@ async function main() {
   const tlsOptions = { key, cert };
   const server = https.createServer(tlsOptions, app);
   const cabinaServer = https.createServer(tlsOptions, app);
+  // El acceso LAN es best-effort: su certificado no debe frenar ZeroTier.
+  let lanTls = null;
+  if (lan) {
+    try {
+      lanTls = ensureCert(lan.ip, { dir: LAN_CERT_DIR });
+    } catch (err) {
+      console.error(`[server] Acceso LAN deshabilitado: no se pudo preparar su certificado (${err?.message || err}); la consola por ZeroTier sigue activa.`);
+      lan = null;
+    }
+  }
+  const lanServer = lan && lanTls
+    ? https.createServer({ key: lanTls.key, cert: lanTls.cert }, app)
+    : null;
   // TCP_NODELAY: manda cada tecla al instante (sin esperar a Nagle). Es la
   // mejora más grande para la latencia percibida de la terminal.
-  for (const listener of [server, cabinaServer]) {
+  for (const listener of [server, cabinaServer, lanServer].filter(Boolean)) {
     listener.on('connection', (socket) => socket.setNoDelay(true));
     attach(listener);
   }
@@ -417,6 +446,12 @@ async function main() {
     console.error(
       `[server] Modo Cabina no pudo escuchar en https://${ip}:${config.cabinaPort} `
       + `(${err.code || err.message}); la consola principal sigue activa.`,
+    );
+  });
+  lanServer?.on('error', (err) => {
+    console.error(
+      `[server] Acceso LAN no pudo escuchar en https://${lan.ip}:${config.port} `
+      + `(${err.code || err.message}); la consola por ZeroTier sigue activa.`,
     );
   });
 
@@ -434,7 +469,8 @@ async function main() {
     const activeListeners = [
       ['consola', server],
       ['Modo Cabina', cabinaServer],
-    ].filter(([, listener]) => listener.listening);
+      ['acceso LAN', lanServer],
+    ].filter(([, listener]) => listener && listener.listening);
 
     if (activeListeners.length === 0) return process.exit(0);
 
@@ -456,9 +492,18 @@ async function main() {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
   server.listen(config.port, ip, () => {
-    console.log(`[server] Consola completa: https://${ip}:${config.port} (solo ZeroTier)`);
+    console.log(`[server] Consola completa: https://${ip}:${config.port} (ZeroTier)`);
     console.log('[server] Acceso: abrí esa URL desde un dispositivo de la red ZeroTier');
     console.log('[server] (la primera vez, aceptá el aviso de certificado self-signed).');
+
+    if (lan) {
+      lanServer.listen(config.port, lan.ip, () => {
+        console.log(
+          `[server] Acceso LAN: https://${lan.ip}:${config.port} `
+          + `(interfaz ${lan.iface}; CA propia en /consola-ca-lan.crt)`,
+        );
+      });
+    }
 
     if (cabinaPortIsValid) {
       cabinaServer.listen(config.cabinaPort, ip, () => {

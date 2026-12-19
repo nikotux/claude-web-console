@@ -21,6 +21,8 @@ export const config = {
   cabinaPort: parseInt(process.env.CWC_CABINA_PORT || '8093', 10),
   // Interfaz ZeroTier objetivo. Vacío => autodetección de zt*.
   ztIface: process.env.CWC_ZT_IFACE?.trim() || null,
+  // Interfaz LAN OPCIONAL (enmienda de la Regla 1, 2026-12-02). Vacío => solo ZeroTier.
+  lanIface: process.env.CWC_LAN_IFACE?.trim() || null,
   home: path.resolve(home),
   tmuxSocket: process.env.CWC_TMUX_SOCKET?.trim() || 'cwc',
   scrollback: parseInt(process.env.CWC_SCROLLBACK || '5000', 10),

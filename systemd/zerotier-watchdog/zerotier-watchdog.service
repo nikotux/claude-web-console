@@ -1,0 +1,13 @@
+[Unit]
+Description=Watchdog del camino de red de ZeroTier (BUG-4078)
+After=zerotier-one.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zerotier-watchdog
+RuntimeDirectory=zerotier-watchdog
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
