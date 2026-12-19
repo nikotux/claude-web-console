@@ -51,6 +51,9 @@ since the previous push. Newest entry first.
 
 <!-- cwc:changelog:start -->
 
+### 2026-12-19 11:09 — main
+- Agregar acceso LAN opcional y watchdog de ZeroTier; compactar lecciones en CLAUDE.md
+
 ### 2026-11-30 08:27 — main
 - Endurecer runners, salud, novedades y envíos; ajustar UI y fichas
 
@@ -293,14 +296,6 @@ since the previous push. Newest entry first.
 
 ### 2026-07-05 18:21 — redesign/board-mobile
 - Initial published version.
-
-### 2026-07-05 18:07 — redesign/board-mobile
-- Integración del Estándar Documental v1.0 (`docs/estandar-documental.md`): fuente única de convenciones documentales (idiomas por audiencia, plantillas de correo/informe/minuta, firmas de canales externos)
-- CLAUDE.md: nueva regla dura #10 — leer el estándar antes de generar cualquier documento o publicar en un canal externo
-- MEMORY.md: indexada la entrada del estándar
-- Validación (sección 8 del estándar): 5 casos de prueba ejecutados — 4 cumplen, 1 desviación de contenido detectada (plantilla de informe técnico §4.2b sin sección "Resumen ejecutivo" pese a exigirla su propia regla dura), diagnosticada y propuesta sin aplicar
-- Added `docs/estandar-documental.md`
-- Modified `CLAUDE.md`
 
 _(older entries trimmed — see `git log` for the full history)_
 
